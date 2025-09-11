@@ -1,0 +1,21 @@
+{
+  "sites": {
+
+    "olx": {
+      "base_url": "https://www.olx.com.br",
+      "search_url": "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios{variables}?{query}",
+      "selectors": {
+        "container": "section.olx-adcard",
+        "title": "h2, h3, [class*='title'], [data-testid*='title']",
+        "price": "[class*='price'], [data-testid*='price'], .price",
+        "location": "[class*='location'], [data-testid*='location'], .location",
+        "link": "a[href]",
+        "image": "img[src]",
+        "details": "[class*='detail'], [class*='info']",
+        "detail_items": "div, span, p"
+      },
+      "query_template": "q={modelo}&pe={preco_max}&rs={ano_min}&re={ano_max}"
+    }
+  }
+  
+}

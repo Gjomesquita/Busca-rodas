@@ -1,0 +1,45 @@
+import json
+from typing import Dict, Any
+
+class PatternManager:
+    def __init__(self, patterns_file: str = 'config/site_patterns.json'):
+        self.patterns = self._load_patterns(patterns_file)
+    
+    def _load_patterns(self, file_path: str) -> Dict[str, Any]:
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {"sites": {}}
+    
+    def get_site_pattern(self, site_name: str) -> Dict[str, Any]:
+        return self.patterns["sites"].get(site_name, {})
+    
+    def get_all_sites(self) -> list:
+        return list(self.patterns["sites"].keys())
+    
+    def build_search_url(self, site_name: str, params: Dict[str, Any]) -> str:
+        pattern = self.get_site_pattern(site_name)
+        if not pattern:
+            return ""
+        
+        query_params = {}
+        variables = "/"
+
+        if params.get("marca"):
+            variables += params["marca"]
+        
+        if params.get("modelo"):
+            query_params["modelo"] = params["modelo"]
+
+        optional_params = ["ano_min", "ano_max", "preco_max", "localizacao"]
+        for param in optional_params:
+            if params.get(param):
+                query_params[param] = params[param]
+        
+        # Constrói a query string
+        query = pattern.get("query_template", "").format(**query_params)
+        
+        # Preenche a URL base
+        url_template = pattern.get("search_url", "")
+        return url_template.format(variables=variables, query=query, **query_params)
