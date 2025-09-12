@@ -27,7 +27,7 @@ async def main():
     
     save_results(all_results)
     
-    print(f"Busca concluída!")
+    print(f"Buscas concluídas!")
 
 def load_parameters() -> Dict[str, Any]:
     with open('config/parameters.json', 'r', encoding='utf-8') as f:

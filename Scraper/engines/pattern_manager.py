@@ -24,7 +24,7 @@ class PatternManager:
             return ""
         
         query_params = {}
-        variables = "/"
+        variables = ""
 
         if params.get("marca"):
             variables += params["marca"]

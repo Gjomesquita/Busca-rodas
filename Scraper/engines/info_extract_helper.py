@@ -23,9 +23,8 @@ class InfoExtractHelper:
 
     
     def _extract_link(self, container, pattern: Dict[str, Any]) -> str:
-        """Extrai link"""
         selector = pattern["selectors"].get("link", "a[href]")
-        element = container.select_one(selector)
+        element = container.select_one(selector) or container
         if element and element.has_attr('href'):
             href = element['href']
             base_url = pattern.get("base_url", "")
@@ -95,20 +94,6 @@ class InfoExtractHelper:
         
         return None
 
-    def _generate_id(self, link: str) -> str:
-        """Gera ID único baseado no link"""
-        if not link:
-            return f"unknown_{int(time.time())}_{random.randint(1000, 9999)}"
-        
-        # Tenta extrair ID da URL
-        import re
-        match = re.search(r'(\d+)(?=\/?$)', link)
-        if match:
-            return f"id_{match.group(1)}"
-        
-        # Fallback: hash do link
-        return f"hash_{hashlib.md5(link.encode()).hexdigest()[:8]}"
-
     def _extract_image(self, container, pattern: Dict[str, Any]) -> str:
         """Extrai imagem"""
         selector = pattern["selectors"].get("image", "img[src]")
@@ -143,11 +128,10 @@ class InfoExtractHelper:
         
         # Limpa e extrai valor numérico
         if price_text != "N/A":
-            clean_price_text = re.sub(r'[^\d,.]', '', price_text).replace('.', '')
-            # Encontra todos os números
-            if clean_price_text:
+            price_string = re.sub(r'[^\d,.]', '', price_text).replace('.', '').split(',')[0]
+            if price_string:
                 try:
-                    return float(clean_price_text)
+                    return float(price_string)
                 except ValueError:
                     return 0.0
         for strategy in strategies:
