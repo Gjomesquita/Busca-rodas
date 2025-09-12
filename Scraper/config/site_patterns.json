@@ -38,7 +38,7 @@
       "base_url": "https://www.vipleiloes.com.br",
       "search_url": "https://www.vipleiloes.com.br/Veiculos/ListarVeiculos?{query}",
       "selectors": {
-        "container": "a.itm-cdlink, .itm-cdlink",
+        "container": "#cardmode a.itm-cdlink, #cardmode .itm-cdlink",
         "title": ".itm-name",
         "price": ".itm-value",
         "location": ".itm-info span:-soup-contains('Local') + span, .itm-info:-soup-contains('Local')",
@@ -77,7 +77,7 @@
       "selectors": {
         "container": ".mx-auto",
         "title": "div[style*='text-align: justify']",
-        "price": ".maior-lance h4",
+        "price": ".my-auto h4",
         "location": "div[style*='text-align: justify']",
         "link": "a[href*='/item/'][href*='/detalhes']",
         "image": "a[style*='background: url']",
