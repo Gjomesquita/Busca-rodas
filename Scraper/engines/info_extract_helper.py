@@ -107,6 +107,10 @@ class InfoExtractHelper:
         selector = pattern["selectors"].get("image", "img[src]")
         element = container.select_one(selector)
         imageLink = element['data-src'] if element and element.has_attr('data-src') else element['src'] if element and element.has_attr('src') else ""
+        if (imageLink is None or imageLink == ""):
+            style = element['style']
+            match = re.search(r"url\(['\"]([^'\"]+)['\"]\)", style)
+            return match.group(1) if match else ""
         return imageLink
 
     def _extract_with_fallback(self, container, pattern: Dict[str, Any], field: str) -> str:
