@@ -18,7 +18,7 @@
     },
     "mercadolivre": {
       "base_url": "https://www.mercadolivre.com.br",
-      "search_url": "https://lista.mercadolivre.com.br/veiculos/carros-caminhonetes/{variables}?{query}",
+      "search_url": "https://lista.mercadolivre.com.br/veiculos/carros-caminhonetes/{variables}_NoIndex_True_VEHICLE*TYPE_398351?{query}",
       "selectors": {
         "container": ".ui-search-result__wrapper",
         "title": ".poly-component__title, h2",
@@ -31,7 +31,7 @@
         "km": ".poly-attributes_list__item:contains('Km')",
         "year": ".poly-attributes_list__item:contains('ano'), .poly-attributes_list__item:contains('20')"
       },
-      "variables_template": "{marca}/{modelo}/_PriceRange_0-{preco_max}",
+      "variables_template": "{marca}/{modelo}/_PriceRange_{preco_min}-{preco_max}",
       "query_template": ""
     },
     "vipleiloes": {
