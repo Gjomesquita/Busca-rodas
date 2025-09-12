@@ -20,10 +20,7 @@ async def main():
     for site_name in sitesToSearch:
         results = await scraper.scrape_site(site_name, params)
 
-        all_results.append({
-            "site": site_name,
-            "results": results
-        })
+        all_results.extend(results)
     
     save_results(all_results)
     

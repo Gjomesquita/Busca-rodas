@@ -19,19 +19,20 @@ class AdaptiveScraper:
         if not pattern:
             return []
         
-        results_by_model = {}
+        all_offers = []
 
-        for model in params:
-            results_by_model[str(model)] = await self._search_model(model, site_name, pattern)
+        for param in params:
+            lista_ofertas = await self._search_model(param, site_name, pattern)
+            all_offers.extend(lista_ofertas)
 
-        return results_by_model
+        return all_offers
 
-    async def _search_model(self, model: str, site_name: str, pattern: Dict[str, Any]) -> List[Dict[str, Any]]:
-        url = self.pattern_manager.build_search_url(site_name, model)
+    async def _search_model(self, params: str, site_name: str, pattern: Dict[str, Any]) -> List[Dict[str, Any]]:
+        url = self.pattern_manager.build_search_url(site_name, params)
         if not url:
             return []
 
-        print(f"Buscando modelo: {model} na url: {url}")
+        print(f"Buscando modelo: {params['modelo']} na url: {url}")
 
         try:
             await asyncio.sleep(random.uniform(2, 5))  # delay
@@ -40,11 +41,10 @@ class AdaptiveScraper:
 
             if response.status_code == 200:
                 html = response.text
-                print(f"✅ Página carregada com sucesso")
 
                 self._save_debug_html(site_name, html)
 
-                results = self._organize_results(html, pattern, site_name)
+                results = self._organize_results(html, pattern, site_name, params['modelo'])
                 print(f"🎯 Ofertas encontradas: {len(results)}\n")
                 return results
             else:
@@ -55,7 +55,7 @@ class AdaptiveScraper:
             print(f"Erro ao acessar {site_name}: {str(e)}")
             return []
 
-    def _organize_results(self, html: str, pattern: Dict[str, Any], site_name: str) -> List[Dict[str, Any]]:
+    def _organize_results(self, html: str, pattern: Dict[str, Any], site_name: str, model: str) -> List[Dict[str, Any]]:
         soup = BeautifulSoup(html, 'html.parser')
         results = []
         container_selector = pattern["selectors"].get("container", "")
@@ -67,6 +67,8 @@ class AdaptiveScraper:
         
         for i, container in enumerate(containers):
             info = self.infoExtractHelper._extract_info(container, pattern)
+            info['site'] = site_name
+            info['modelo'] = model
             if info:
                 results.append(info)
 

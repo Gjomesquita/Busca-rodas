@@ -134,7 +134,7 @@ class InfoExtractHelper:
             if result:
                 return result
         
-        return "N/A"
+        return None
 
     def _extract_price_with_fallback(self, container, pattern: Dict[str, Any]) -> float:
         price_text = self._extract_with_fallback(container, pattern, 'price')
