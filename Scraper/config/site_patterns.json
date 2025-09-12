@@ -47,9 +47,29 @@
         "details": ".itm-body",
         "detail_items": ".itm-info, .itm-start",
         "status": ".itm-statusname",
-        "leilao_data": ".itm-start:-soup-contains('Leilão')"
+        "data_leilao": ".itm-start:-soup-contains('Leilão')"
       },
       "query_template": "palavraChave={modelo}&valorMaximo={preco_max}"
+    },
+    "superbid": {
+      "base_url": "https://www.superbid.net",
+      "search_url": "https://www.superbid.net/busca/{variables}?{query}",
+      "selectors": {
+        "container": "div[id^='offer-'], .sc-e3d24123-0",
+        "title": ".sc-e3d24123-8, [data-auction-name]",
+        "price": ".sc-e3d24123-17, .sc-e3d24123-16 p",
+        "location": ".sc-e3d24123-12",
+        "link": "a.sc-e3d24123-0[href], a[href^='/oferta/']",
+        "image": ".sc-1771f382-3 img[src]",
+        "details": "",
+        "lote": ".sc-e3d24123-7",
+        "data_leilao": ".sc-e3d24123-6",
+        "lances": ".sc-e3d24123-15:contains('lance')",
+        "categoria": "[data-auction-category]",
+        "marca": "[data-auction-brand]"
+      },
+      "variables_template": "{modelo}",
+      "query_template": "searchType=opened&filter=price:range[{preco_min}TO{preco_max}]&pageNumber=1&pageSize=30&orderBy=score:desc"
     }
   }
   

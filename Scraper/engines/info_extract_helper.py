@@ -14,15 +14,18 @@ class InfoExtractHelper:
                 'preco': self._extract_price_with_fallback(container, pattern),
                 'localizacao': self._extract_with_fallback(container, pattern, 'location'),
                 'imagem': self._extract_image(container, pattern),
-                'detalhes': self._extract_details(container, pattern)
+                'detalhes': self._extract_details(container, pattern),
+                'data_leilao': self._extract_with_fallback(container, pattern, 'data_leilao'),
             }
             return carInfo
                 
         except Exception as e:
+            print(f"Erro ao extrair informações: {str(e)}")
             return None
 
     
     def _extract_link(self, container, pattern: Dict[str, Any]) -> str:
+        """Extrai link"""
         selector = pattern["selectors"].get("link", "a[href]")
         element = container.select_one(selector) or container
         if element and element.has_attr('href'):
@@ -41,27 +44,32 @@ class InfoExtractHelper:
         details = {}
         
         # Tenta extrair container de detalhes
-        details_container = container.select_one(pattern["selectors"].get("details", ""))
-        if not details_container:
+        try:
+            if not pattern["selectors"].get("details", ""):
+                return details
+            details_container = container.select_one(pattern["selectors"].get("details", ""))
+            if not details_container:
+                return details
+            
+            # Estratégia 1: Extrai itens individuais de detalhe (OLX)
+            detail_items = details_container.select(pattern["selectors"].get("detail_items", ""))
+            for item in detail_items:
+                text = item.get_text(strip=True)
+                if text:
+                    # Tenta identificar o tipo de detalhe baseado no conteúdo
+                    detail_type = self._identify_detail_type(text, pattern)
+                    if detail_type:
+                        details[detail_type] = text
+            
+            # Estratégia 2: Extrai texto completo dos detalhes
+            if not details:
+                full_details = details_container.get_text(" | ", strip=True)
+                if full_details:
+                    details['geral'] = full_details
+            
             return details
-        
-        # Estratégia 1: Extrai itens individuais de detalhe (OLX)
-        detail_items = details_container.select(pattern["selectors"].get("detail_items", ""))
-        for item in detail_items:
-            text = item.get_text(strip=True)
-            if text:
-                # Tenta identificar o tipo de detalhe baseado no conteúdo
-                detail_type = self._identify_detail_type(text, pattern)
-                if detail_type:
-                    details[detail_type] = text
-        
-        # Estratégia 2: Extrai texto completo dos detalhes
-        if not details:
-            full_details = details_container.get_text(" | ", strip=True)
-            if full_details:
-                details['geral'] = full_details
-        
-        return details
+        except Exception as e:
+            return None
 
     def _identify_detail_type(self, text: str, pattern: Dict[str, Any]) -> Optional[str]:
         """Identifica o tipo de detalhe baseado no conteúdo do texto"""
@@ -98,12 +106,13 @@ class InfoExtractHelper:
         """Extrai imagem"""
         selector = pattern["selectors"].get("image", "img[src]")
         element = container.select_one(selector)
-        return element['src'] if element and element.has_attr('src') else ""
-    
+        imageLink = element['data-src'] if element and element.has_attr('data-src') else element['src'] if element and element.has_attr('src') else ""
+        return imageLink
+
     def _extract_with_fallback(self, container, pattern: Dict[str, Any], field: str) -> str:
         """Extrai texto com estratégia de fallback - Versão Melhorada"""
         selectors = pattern["selectors"].get(field, "").split(", ")
-        
+
         for selector in selectors:
             if selector and selector.strip():
                 try:

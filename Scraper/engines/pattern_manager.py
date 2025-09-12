@@ -27,17 +27,18 @@ class PatternManager:
         variables = ""
 
         if params.get("marca"):
-            variables += params["marca"]
+            query_params["marca"] = params["marca"]
         
         if params.get("modelo"):
             query_params["modelo"] = params["modelo"]
 
-        optional_params = ["ano_min", "ano_max", "preco_max", "localizacao"]
+        optional_params = ["ano_min", "ano_max", "preco_min", "preco_max", "localizacao"]
         for param in optional_params:
             if params.get(param):
                 query_params[param] = params[param]
         
         # Constrói a query string
+        variables = pattern.get("variables_template", "").format(**query_params)
         query = pattern.get("query_template", "").format(**query_params)
         
         # Preenche a URL base

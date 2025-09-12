@@ -14,8 +14,8 @@ class AdaptiveScraper:
         self.infoExtractHelper = InfoExtractHelper()
        
     async def scrape_site(self, site_name: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        print(f"Buscando em {site_name}...")
-        pattern = self.pattern_manager.get_site_pattern(site_name)
+        print(f"--------------------    {site_name.upper()}    --------------------")
+        pattern = self.pattern_manager.get_site_pattern(site_name) # padrao pode ser uma classe
         if not pattern:
             return []
         
@@ -31,7 +31,7 @@ class AdaptiveScraper:
         if not url:
             return []
 
-        print(f"Buscando em: {url}")
+        print(f"Buscando modelo: {model} na url: {url}")
 
         try:
             await asyncio.sleep(random.uniform(2, 5))  # delay
@@ -40,11 +40,12 @@ class AdaptiveScraper:
 
             if response.status_code == 200:
                 html = response.text
+                print(f"✅ Página carregada com sucesso")
 
                 self._save_debug_html(site_name, html)
 
                 results = self._organize_results(html, pattern, site_name)
-                print(f"\n🎯 Ofertas encontradas: {len(results)}")
+                print(f"🎯 Ofertas encontradas: {len(results)}\n")
                 return results
             else:
                 print(f"Erro HTTP {response.status_code} para {site_name}")

@@ -3,6 +3,7 @@
   "modelo": "Sprinter",
   "ano_min": 1995,
   "ano_max": 2015,
+  "preco_min": 10000,
   "preco_max": 50000,
   "localizacao": "São Paulo"
 },
@@ -11,6 +12,7 @@
   "modelo": "Daily",
   "ano_min": 1995,
   "ano_max": 2015,
+  "preco_min": 10000,
   "preco_max": 50000,
   "localizacao": "São Paulo"
 },
@@ -19,6 +21,7 @@
   "modelo": "Ducato",
   "ano_min": 1995,
   "ano_max": 2015,
+  "preco_min": 10000,
   "preco_max": 50000,
   "localizacao": "São Paulo"
 }
