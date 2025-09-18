@@ -27,12 +27,14 @@ async def main():
     print(f"Buscas concluídas!")
 
 def load_parameters() -> Dict[str, Any]:
-    with open('config/parameters.json', 'r', encoding='utf-8') as f:
+    config_path = os.path.join(os.path.dirname(__file__), 'config', 'parameters.json')
+    with open(config_path, 'r', encoding='utf-8') as f:
         models = json.load(f)
     return models
 
 def save_results(results: List[Dict[str, Any]]):
-    with open('results/resultados.json', 'w', encoding='utf-8') as f:
+    results_path = os.path.join(os.path.dirname(__file__), 'results', 'resultados.json')
+    with open(results_path, 'w', encoding='utf-8') as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
 
 if __name__ == "__main__":
