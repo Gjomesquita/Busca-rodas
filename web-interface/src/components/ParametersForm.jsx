@@ -9,6 +9,7 @@ const ParametersForm = ({ onSaved }) => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const load = async () => {
@@ -76,48 +77,56 @@ const ParametersForm = ({ onSaved }) => {
   return (
     <div className="card">
       <div className="card-header">
-        <h2>Parâmetros de Busca</h2>
-        <div className="params-actions">
-          <button onClick={addRow} className="btn secondary">Adicionar</button>
-          <button onClick={save} className="btn primary" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button>
+        <input
+            type="checkbox"
+            checked={expanded}
+            onChange={e => setExpanded(e.target.checked)}
+        />
+        <h3 style={{ margin: 5 }}>Parâmetros de Busca</h3>
+      </div>
+
+      {expanded ? (
+        <div className="card-body">
+          <div className="params-actions">
+            <button onClick={addRow} className="btn secondary">Adicionar</button>
+            <button onClick={save} className="btn primary" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button>
+          </div>
+          {error && <div className="error">{error}</div>}
+          <div className="table-wrapper">
+            <table className="params-table">
+              <thead>
+                <tr>
+                  <th>Marca</th>
+                  <th>Modelo</th>
+                  <th>Ano mín</th>
+                  <th>Ano máx</th>
+                  <th>Preço mín</th>
+                  <th>Preço máx</th>
+                  <th>Localização</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {params.map((p, idx) => (
+                  <tr key={idx}>
+                    <td><input value={p.marca || ''} onChange={e => updateField(idx, 'marca', e.target.value)} /></td>
+                    <td><input value={p.modelo || ''} onChange={e => updateField(idx, 'modelo', e.target.value)} /></td>
+                    <td><input type="number" value={p.ano_min ?? ''} onChange={e => updateField(idx, 'ano_min', e.target.value)} /></td>
+                    <td><input type="number" value={p.ano_max ?? ''} onChange={e => updateField(idx, 'ano_max', e.target.value)} /></td>
+                    <td><input type="number" value={p.preco_min ?? ''} onChange={e => updateField(idx, 'preco_min', e.target.value)} /></td>
+                    <td><input type="number" value={p.preco_max ?? ''} onChange={e => updateField(idx, 'preco_max', e.target.value)} /></td>
+                    <td><input value={p.localizacao || ''} onChange={e => updateField(idx, 'localizacao', e.target.value)} /></td>
+                    <td><button className="btn danger" onClick={() => removeRow(idx)}>Remover</button></td>
+                  </tr>
+                ))}
+                {params.length === 0 && (
+                  <tr><td colSpan="8" style={{ textAlign: 'center', color: '#777' }}>Nenhum parâmetro definido</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-
-      {error && <div className="error">{error}</div>}
-
-      <div className="table-wrapper">
-        <table className="params-table">
-          <thead>
-            <tr>
-              <th>Marca</th>
-              <th>Modelo</th>
-              <th>Ano mín</th>
-              <th>Ano máx</th>
-              <th>Preço mín</th>
-              <th>Preço máx</th>
-              <th>Localização</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {params.map((p, idx) => (
-              <tr key={idx}>
-                <td><input value={p.marca || ''} onChange={e => updateField(idx, 'marca', e.target.value)} /></td>
-                <td><input value={p.modelo || ''} onChange={e => updateField(idx, 'modelo', e.target.value)} /></td>
-                <td><input type="number" value={p.ano_min ?? ''} onChange={e => updateField(idx, 'ano_min', e.target.value)} /></td>
-                <td><input type="number" value={p.ano_max ?? ''} onChange={e => updateField(idx, 'ano_max', e.target.value)} /></td>
-                <td><input type="number" value={p.preco_min ?? ''} onChange={e => updateField(idx, 'preco_min', e.target.value)} /></td>
-                <td><input type="number" value={p.preco_max ?? ''} onChange={e => updateField(idx, 'preco_max', e.target.value)} /></td>
-                <td><input value={p.localizacao || ''} onChange={e => updateField(idx, 'localizacao', e.target.value)} /></td>
-                <td><button className="btn danger" onClick={() => removeRow(idx)}>Remover</button></td>
-              </tr>
-            ))}
-            {params.length === 0 && (
-              <tr><td colSpan="8" style={{ textAlign: 'center', color: '#777' }}>Nenhum parâmetro definido</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      ) : (<div></div>)}
     </div>
   );
 };
