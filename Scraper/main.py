@@ -13,14 +13,18 @@ async def main():
     params = load_parameters()
     
     scraper = AdaptiveScraper()
-    all_results = []
 
     sitesToSearch = PatternManager().get_all_sites()
     
-    for site_name in sitesToSearch:
-        results = await scraper.scrape_site(site_name, params)
+    tasks = [scraper.scrape_site(site_name, params) for site_name in sitesToSearch]
+    results_per_site = await asyncio.gather(*tasks, return_exceptions=True)
 
-        all_results.extend(results)
+    all_results = []
+    for site_name, site_results in zip(sitesToSearch, results_per_site):
+        if isinstance(site_results, Exception):
+            print(f"Erro ao processar {site_name}: {site_results}")
+            continue
+        all_results.extend(site_results)
     
     save_results(all_results)
     

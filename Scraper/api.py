@@ -35,9 +35,8 @@ async def _run_scrape_job() -> None:
 
 
 @app.post("/scrape")
-async def trigger_scrape(background_tasks: BackgroundTasks) -> Dict[str, str]:
-	# Run the scraper in the background so the request returns immediately
-	background_tasks.add_task(_run_scrape_job)
+async def trigger_scrape() -> Dict[str, str]:
+	await _run_scrape_job()
 	return {"status": "started"}
 
 
