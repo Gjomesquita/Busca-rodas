@@ -1,0 +1,8 @@
+aiohttp
+beautifulsoup4
+curl_cffi
+fastapi
+uvicorn
+apscheduler
+pywebpush
+cryptography

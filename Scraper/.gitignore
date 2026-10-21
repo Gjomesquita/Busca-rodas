@@ -1,0 +1,8 @@
+/debug
+/__pycache__
+/engines/__pycache__
+/results
+# Segredos e estado runtime (nao versionar)
+.env
+subscriptions.json
+cron_config.json
