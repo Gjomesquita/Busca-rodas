@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Buscador de Veículos</string>
+    <string name="parameters_title">Parâmetros de Busca</string>
+    <string name="results_title">Resultados</string>
+    <string name="search_now">Buscar Agora</string>
+    <string name="add_parameter">Adicionar Parâmetro</string>
+    <string name="save">Salvar</string>
+    <string name="remove">Remover</string>
+    <string name="brand">Marca</string>
+    <string name="model">Modelo</string>
+    <string name="year_min">Ano mín</string>
+    <string name="year_max">Ano máx</string>
+    <string name="price_min">Preço mín</string>
+    <string name="price_max">Preço máx</string>
+    <string name="location">Localização</string>
+    <string name="loading">Carregando...</string>
+    <string name="no_results">Nenhum resultado encontrado</string>
+    <string name="results_count">%d resultado(s) encontrado(s)</string>
+    <string name="scraping_error">Erro ao buscar veículos</string>
+    <string name="price_not_informed">Preço não informado</string>
+    <string name="km_not_informed">KM não informada</string>
+</resources>
+
