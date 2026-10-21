@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import FilterBar from './components/FilterBar';
 import ResultsGrid from './components/ResultsGrid';
 import ParametersForm from './components/ParametersForm';
+import NotificationSettings from './components/NotificationSettings';
 import { filterAndSortResults } from './utils/formatters';
 import './App.css';
 
@@ -10,6 +11,7 @@ const API_BASE = import.meta.env.VITE_SCRAPER_API || 'http://localhost:8000';
 function App() {
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState([]);
+  const [activeTab, setActiveTab] = useState('search');
   const [filters, setFilters] = useState({
     search: '',
     site: '',
@@ -68,36 +70,72 @@ function App() {
     <div className="app">
       <header className="app-header">
         <h1>🔍 Busca de Veículos</h1>
-        {loading ? (
+        <div className="header-tabs">
+          <button 
+            className={`tab-button ${activeTab === 'search' ? 'active' : ''}`}
+            onClick={() => setActiveTab('search')}
+          >
+            🔍 Buscar
+          </button>
+          <button 
+            className={`tab-button ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => setActiveTab('settings')}
+          >
+            ⚙️ Configurações
+          </button>
+          <button 
+            className={`tab-button ${activeTab === 'notifications' ? 'active' : ''}`}
+            onClick={() => setActiveTab('notifications')}
+          >
+            🔔 Notificações
+          </button>
+        </div>
+        {activeTab === 'search' && (
+          loading ? (
             <span className="loading-spinner">Carregando...</span>
           ) : (
-        <button
-          onClick={searchOffers}
-          className="load-button"
-          disabled={loading}
-        >
-          <>
-            🗘 Buscar Agora
-          </>
-        </button>
+            <button
+              onClick={searchOffers}
+              className="load-button"
+              disabled={loading}
+            >
+              🗘 Buscar Agora
+            </button>
+          )
         )}
       </header>
 
       <main className="app-main">
-        <section>
-          <ParametersForm onSaved={() => { /* Parameters saved */ }} />
-        </section>
+        {activeTab === 'search' && (
+          <>
+            <section>
+              <ParametersForm onSaved={() => { /* Parameters saved */ }} />
+            </section>
 
-        <FilterBar filterOptions={filterOptions} filters={filters} onFilterChange={setFilters} />
-        
-        <div className="results-info">
-          <p>
-            {filteredResults.length} resultado(s) encontrado(s) • 
-            Ordenado por: {filters.sortBy} {filters.sortOrder === 'asc' ? '↑' : '↓'}
-          </p>
-        </div>
-        
-        <ResultsGrid results={filteredResults} loading={loading} />
+            <FilterBar filterOptions={filterOptions} filters={filters} onFilterChange={setFilters} />
+            
+            <div className="results-info">
+              <p>
+                {filteredResults.length} resultado(s) encontrado(s) • 
+                Ordenado por: {filters.sortBy} {filters.sortOrder === 'asc' ? '↑' : '↓'}
+              </p>
+            </div>
+            
+            <ResultsGrid results={filteredResults} loading={loading} />
+          </>
+        )}
+
+        {activeTab === 'settings' && (
+          <section>
+            <ParametersForm onSaved={() => { /* Parameters saved */ }} />
+          </section>
+        )}
+
+        {activeTab === 'notifications' && (
+          <section>
+            <NotificationSettings />
+          </section>
+        )}
       </main>
     </div>
   );

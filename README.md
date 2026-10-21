@@ -1,69 +1,76 @@
-# docker-multi-app/README.md
+# Buscador de Veículos
 
-# Docker Multi-App Project
-
-This project contains a Python scraper and a Nest web interface, both of which can be run using Docker. Below are the instructions for setting up and running the applications.
+This project contains a Python scraper API and a React (Vite) web interface, both of which can be run using Docker.
 
 ## Project Structure
 
 ```
-docker-multi-app
-├── scraper
+Buscador de Veiculos
+├── Scraper
 │   ├── main.py
+│   ├── api.py
 │   ├── requirements.txt
-│   └── README.md
+│   └── Dockerfile.scraper
 ├── web-interface
 │   ├── src
-│   │   ├── main.ts
-│   │   └── app.module.ts
 │   ├── package.json
-│   ├── tsconfig.json
-│   └── README.md
+│   └── Dockerfile.web
 ├── docker-compose.yml
-├── Dockerfile.scraper
-├── Dockerfile.web
 └── README.md
 ```
 
 ## Prerequisites
 
-- Docker
-- Docker Compose
-
-## Setup
-
-1. Clone the repository:
-   ```
-   git clone <repository-url>
-   cd docker-multi-app
-   ```
-
-2. Build the Docker images:
-   ```
-   docker-compose build
-   ```
+- Docker Desktop (installed **and running**)
+- Docker Compose v2 (`docker compose`)
 
 ## Running the Applications
 
-To run both the scraper and the web interface, use the following command:
-```
-docker-compose up
-```
+1. Start Docker Desktop and wait until it is running.
 
-This will start both services as defined in the `docker-compose.yml` file.
+2. From the project root, build and start both services:
+   ```
+   docker compose up --build
+   ```
+   Add `-d` to run in the background:
+   ```
+   docker compose up --build -d
+   ```
 
-## Accessing the Web Interface
+This starts:
 
-Once the services are running, you can access the web interface at `http://localhost:3000`.
+| Service | URL | Description |
+|---|---|---|
+| scraper | http://localhost:8000 | Python scraper API (FastAPI/uvicorn) |
+| web | http://localhost:5173 | React + Vite dev server |
+
+- The web interface consumes the scraper API at `http://localhost:8000` (configured via the `VITE_SCRAPER_API` env var).
+
+## Hot Reload
+
+Both services mount the source code as volumes, so code changes show up without rebuilding:
+
+- `./Scraper` → `/app` (scraper container)
+- `./web-interface` → `/usr/src/app` (web container)
+
+A rebuild (`docker compose up --build`) is only needed when `requirements.txt` or `package.json` change.
 
 ## Stopping the Applications
 
-To stop the applications, press `CTRL+C` in the terminal where the Docker Compose command is running, or run:
+Press `CTRL+C` in the terminal where Docker Compose is running (foreground mode), or run:
 ```
-docker-compose down
+docker compose down
+```
+
+## Useful Commands
+
+```
+docker compose ps                 # service status
+docker compose logs -f scraper    # follow scraper logs
+docker compose logs -f web        # follow web logs
 ```
 
 ## Additional Information
 
-- For details on the scraper, refer to the `scraper/README.md`.
-- For details on the web interface, refer to the `web-interface/README.md`.
+- For details on the scraper, refer to `Scraper/README.txt`.
+- Notification setup: see `NOTIFICATIONS_README.md`.

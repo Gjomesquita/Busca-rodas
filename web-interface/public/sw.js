@@ -1,0 +1,127 @@
+// Service Worker for Push Notifications
+const CACHE_NAME = 'buscador-veiculos-v1';
+const API_BASE = 'http://localhost:8000';
+
+// Install event
+self.addEventListener('install', (event) => {
+  console.log('Service Worker installing...');
+  self.skipWaiting();
+});
+
+// Activate event
+self.addEventListener('activate', (event) => {
+  console.log('Service Worker activating...');
+  event.waitUntil(self.clients.claim());
+});
+
+// Push event
+self.addEventListener('push', (event) => {
+  console.log('Push event received:', event);
+  
+  if (event.data) {
+    const data = event.data.json();
+    console.log('Push data:', data);
+    
+    const options = {
+      body: data.body,
+      icon: data.icon || '/car-icon.svg',
+      badge: data.badge || '/car-icon.svg',
+      data: data.data,
+      actions: [
+        {
+          action: 'view',
+          title: 'Ver Ofertas',
+          icon: '/car-icon.svg'
+        },
+        {
+          action: 'close',
+          title: 'Fechar',
+          icon: '/car-icon.svg'
+        }
+      ],
+      requireInteraction: true,
+      tag: 'new-offers'
+    };
+    
+    event.waitUntil(
+      self.registration.showNotification(data.title, options)
+    );
+  }
+});
+
+// Notification click event
+self.addEventListener('notificationclick', (event) => {
+  console.log('Notification clicked:', event);
+  
+  event.notification.close();
+  
+  if (event.action === 'view' || !event.action) {
+    // Open the app
+    event.waitUntil(
+      clients.matchAll({ type: 'window' }).then((clientList) => {
+        // If app is already open, focus it
+        for (const client of clientList) {
+          if (client.url.includes('localhost:5173') && 'focus' in client) {
+            return client.focus();
+          }
+        }
+        // Otherwise open new window
+        if (clients.openWindow) {
+          return clients.openWindow('/');
+        }
+      })
+    );
+  }
+});
+
+// Background sync for offline functionality
+self.addEventListener('sync', (event) => {
+  console.log('Background sync:', event.tag);
+  
+  if (event.tag === 'notification-subscription') {
+    event.waitUntil(syncNotificationSubscription());
+  }
+});
+
+async function syncNotificationSubscription() {
+  try {
+    // Get subscription from IndexedDB
+    const subscription = await getStoredSubscription();
+    if (subscription) {
+      await fetch(`${API_BASE}/notifications/subscribe`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(subscription)
+      });
+    }
+  } catch (error) {
+    console.error('Sync failed:', error);
+  }
+}
+
+function getStoredSubscription() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('buscador-veiculos', 1);
+    
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction(['subscriptions'], 'readonly');
+      const store = transaction.objectStore('subscriptions');
+      const getRequest = store.get('subscription');
+      
+      getRequest.onsuccess = () => resolve(getRequest.result);
+      getRequest.onerror = () => reject(getRequest.error);
+    };
+    
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('subscriptions')) {
+        db.createObjectStore('subscriptions');
+      }
+    };
+  });
+}
+
