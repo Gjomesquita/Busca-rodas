@@ -25,6 +25,7 @@ JSON files (persistência)
 - ❓ **Flutter vs React + Android nativo?** O usuário quer explorar antes de decidir. Pendente de uma definição mais clara do produto.
 - ❓ **Backend como API mínima vs scraping no dispositivo?** Anti-bot robusto (curl_cffi) exige servidor. Scraping no dispositivo não consegue impersonar TLS fingerprint.
 - ❓ **Persistência em JSON é suficiente?** O usuário aprecia a legibilidade do JSON. Alternativas: SQLite (embarcado), PostgreSQL (servidor), ou manter JSON.
+  - _Nota 2026-10-21_: a aba Ofertas (histórico persistente) será implementada com **SQLite** — ver `docs/DESENHO_ABA_OFERTAS.md`. A questão ampla de persistência do restante do sistema segue em aberto.
 
 ---
 
@@ -142,8 +143,25 @@ Aguardando reflexão mais profunda do usuário. Recomendação inicial: **Cenár
 
 ---
 
+## 6. 🧹 Normalização de Localização (backlog)
+
+**Origem**: sessão de grill (design da aba Ofertas, 2026-10-21).
+
+**Problema**: o scraper salva `localizacao` como texto sujo — ex. `"Vila Velha, ItapuãHoje, 19:48"` — com o texto do card ("Hoje, 19:48") colado ao local. Não há UF separado.
+
+**Tarefa**: extrair/normalizar a localização no backend ao gravar a Oferta no SQLite:
+- Colunas próprias `cidade` e `uf`
+- Separar o lixo do card (ex. "Hoje, 19:48") do texto de localização real
+- Usado pelo filtro de localização da tabela Ofertas (requisito: "localização (estado UF pelo menos)")
+- Fontes de leilão/revenda têm formatos diferentes — tratar por fonte
+
+**Questão em aberto**: derivar UF via tabela estática cidade→UF (cobertura limitada, mas zero dependência) ou extrair da fonte quando o campo existir?
+
+---
+
 ## Histórico
 
 | Data | Notas |
 |------|-------|
 | 2026-07-07 | Sessão de domain modeling inicial — perguntas abertas registradas |
+| 2026-10-21 | Sessão de grill (aba Ofertas): backlog de normalização de localização/UF (seção 6); SQLite decidido para o histórico de ofertas |
