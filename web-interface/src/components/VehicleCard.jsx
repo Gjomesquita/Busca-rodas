@@ -14,6 +14,7 @@ const VehicleCard = ({ item }) => {
         <img 
           src={item.imagem} 
           alt={item.titulo}
+          referrerPolicy="no-referrer"
           onError={(e) => {}}
         />
         <span className="card-site-badge">{item.site.toUpperCase()}</span>

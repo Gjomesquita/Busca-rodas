@@ -56,18 +56,24 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   
   if (event.action === 'view' || !event.action) {
-    // Open the app
+    // Deep-link da notificacao (B-006): data.url aponta para
+    // /?tab=ofertas&verificacao=X quando o push traz verificacao_id
+    const targetUrl = (event.notification.data && event.notification.data.url) || '/';
     event.waitUntil(
       clients.matchAll({ type: 'window' }).then((clientList) => {
         // If app is already open, focus it
         for (const client of clientList) {
           if (client.url.includes('localhost:5173') && 'focus' in client) {
+            // App aberto: navega para o deep-link dentro dele
+            if ('navigate' in client) {
+              return client.navigate(targetUrl).then(() => client.focus());
+            }
             return client.focus();
           }
         }
         // Otherwise open new window
         if (clients.openWindow) {
-          return clients.openWindow('/');
+          return clients.openWindow(targetUrl);
         }
       })
     );

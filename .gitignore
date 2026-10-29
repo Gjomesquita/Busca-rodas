@@ -21,3 +21,4 @@ android-app/.idea/
 android-app/app/build/
 android-app/build/
 *.iml
+web-interface/dist/
