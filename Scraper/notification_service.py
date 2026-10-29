@@ -105,8 +105,12 @@ class NotificationService:
         
         return summary
     
-    def send_new_offers_notification(self, new_offers: List[Dict[str, Any]]):
-        """Send notification about new vehicle offers"""
+    def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None):
+        """Send notification about new vehicle offers.
+
+        verificacao_id vai no payload para o deep-link da aba Ofertas
+        (?tab=ofertas&verificacao=X) — design B-006.
+        """
         if not new_offers:
             return
         
@@ -130,6 +134,10 @@ class NotificationService:
             "count": count,
             "offers": new_offers[:5]  # Include first 5 offers in data
         }
+        if verificacao_id is not None:
+            # Deep-link: front abre a aba Ofertas filtrada e marca como Vista
+            data["verificacao_id"] = verificacao_id
+            data["url"] = f"/?tab=ofertas&verificacao={verificacao_id}"
         
         self.send_notification(title, body, data)
 

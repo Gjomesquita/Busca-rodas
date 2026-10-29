@@ -6,3 +6,6 @@
 .env
 subscriptions.json
 cron_config.json
+# SQLite do historico de ofertas (runtime)
+/data
+/tests/__pycache__

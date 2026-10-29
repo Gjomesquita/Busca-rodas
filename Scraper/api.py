@@ -6,12 +6,13 @@ from apscheduler.triggers.cron import CronTrigger
 import asyncio
 import os
 import json
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from datetime import datetime
 
 from main import main as run_scrape
 from notification_service import NotificationService
 from difference_detector import DifferenceDetector
+from offer_store import OfferStore
 
 app = FastAPI(title="Vehicle Scraper API")
 
@@ -32,6 +33,7 @@ CRON_CONFIG_PATH = os.path.join(BASE_DIR, 'cron_config.json')
 # Initialize services
 notification_service = NotificationService()
 difference_detector = DifferenceDetector()
+offer_store = OfferStore()
 scheduler = AsyncIOScheduler()
 
 # Global state
@@ -44,7 +46,7 @@ def health() -> Dict[str, str]:
 	return {"status": "ok"}
 
 
-async def _run_scrape_job() -> None:
+async def _run_scrape_job(from_cron: bool = False) -> None:
 	global is_scraping, last_scrape_time
 	
 	if is_scraping:
@@ -72,12 +74,24 @@ async def _run_scrape_job() -> None:
 			with open(RESULTS_PATH, 'r', encoding='utf-8') as f:
 				new_results = json.load(f)
 		
-		# Detect new offers
+		# Persistir verificacao + ofertas no SQLite (B-001/B-002) e detectar novidades
+		# (main.py so grava quando roda como CLI; via API quem grava e aqui)
+		try:
+			resumo = offer_store.registrar_verificacao(new_results, origem='cron' if from_cron else 'manual')
+		except Exception as store_error:
+			# Falha de DB nao derruba a verificacao (B-001)
+			print(f"Erro ao persistir verificacao no SQLite: {store_error}")
+			resumo = None
+
+		# Retrocompat: detector segue para stats de execucao (desenho, Risco 2)
 		new_offers = difference_detector.detect_new_offers(new_results)
-		
-		if new_offers:
-			print(f"Found {len(new_offers)} new offers, sending notifications...")
-			notification_service.send_new_offers_notification(new_offers)
+
+		if resumo and resumo.get('novidades'):
+			novidades = resumo['novidades']
+			print(f"Found {len(novidades)} new offers (verificacao {resumo['verificacao_id']}), sending notifications...")
+			notification_service.send_new_offers_notification(
+				novidades, verificacao_id=resumo['verificacao_id']
+			)
 		else:
 			print("No new offers found")
 			
@@ -169,6 +183,94 @@ async def test_notifications():
 		raise HTTPException(status_code=500, detail=str(error))
 
 
+# Ofertas endpoints (design: docs/DESENHO_ABA_OFERTAS.md)
+@app.get("/ofertas")
+async def listar_ofertas(
+    page: int = 1,
+    size: int = 50,
+    sort: str = 'ultimo_visto',
+    dir: str = 'desc',
+    favorito: Optional[bool] = None,
+    site: Optional[str] = None,
+    uf: Optional[str] = None,
+    q: Optional[str] = None,
+):
+    """Listagem paginada de anuncios (B-003)"""
+    try:
+        return offer_store.listar_anuncios(
+            page=page, size=size, sort=sort, direction=dir,
+            favorito=favorito, site=site, uf=uf, q=q,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/ofertas/{anuncio_id}/favorito")
+async def alternar_favorito(anuncio_id: int, payload: Dict[str, Any]):
+    """Toggle de favorito sobre o anuncio (B-004)"""
+    favorito = payload.get('favorito')
+    if not isinstance(favorito, bool):
+        raise HTTPException(status_code=400, detail="'favorito' deve ser boolean")
+    try:
+        offer_store.alternar_favorito(anuncio_id, favorito)
+        return {"status": "ok", "favorito": favorito}
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.get("/ofertas/novidades")
+async def ofertas_novidades(page: int = 1, size: int = 50):
+    """Novidades nao vistas (B-010)"""
+    try:
+        return offer_store.novidades_nao_vistas(page=page, size=size)
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.get("/verificacoes")
+async def listar_verificacoes(limit: int = 50):
+    """Lista de verificacoes para auditoria/debug do deep-link"""
+    return {"verificacoes": offer_store.listar_verificacoes(limit=limit)}
+
+
+@app.get("/verificacoes/{verificacao_id}/novidades")
+async def novidades_da_verificacao(verificacao_id: int):
+    """Ofertas descobridoras da verificacao (B-005, deep-link da notificacao)"""
+    return {
+        "verificacao_id": verificacao_id,
+        "novidades": offer_store.ofertas_da_verificacao(verificacao_id),
+    }
+
+
+@app.post("/verificacoes/{verificacao_id}/vista")
+async def marcar_vista(verificacao_id: int, payload: Optional[Dict[str, Any]] = None):
+    """Marca verificacao como Vista (B-009). Idempotente; body opcional."""
+    vista = (payload or {}).get('vista', True)
+    if not isinstance(vista, bool):
+        raise HTTPException(status_code=400, detail="'vista' deve ser boolean")
+    try:
+        offer_store.marcar_vista(verificacao_id, vista)
+        return {"status": "ok", "vista": vista}
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/verificacoes/vista-todas")
+async def marcar_todas_vistas():
+    """Marca todas as verificacoes nao-vistas com novidades (B-011)"""
+    try:
+        marcadas = offer_store.marcar_todas_vistas()
+        return {"status": "ok", "marcadas": marcadas}
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
 # Cron scheduling endpoints
 def _load_cron_config() -> Dict[str, Any]:
 	"""Load persisted cron configuration (survives container restarts)"""
@@ -199,6 +301,7 @@ def _start_scheduler(cron_expression: str) -> None:
 	scheduler.add_job(
 		_run_scrape_job,
 		CronTrigger.from_crontab(cron_expression),
+		kwargs={'from_cron': True},
 		id='scrape_job',
 		name='Automatic Vehicle Scraping',
 		replace_existing=True
