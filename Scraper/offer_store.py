@@ -179,13 +179,28 @@ class OfferStore:
     }
     _DIRECTIONS = {'asc': 'ASC', 'desc': 'DESC'}
 
+    @staticmethod
+    def _parse_preco(valor: Any, campo: str) -> Optional[float]:
+        """Converte filtro de preco para float; ValueError vira 400 no api.py."""
+        if valor is None or valor == '':
+            return None
+        try:
+            preco = float(valor)
+        except (TypeError, ValueError):
+            raise ValueError(f"{campo} invalido: {valor!r}")
+        if preco < 0:
+            raise ValueError(f"{campo} nao pode ser negativo")
+        return preco
+
     def listar_anuncios(self, page: int = 1, size: int = 50, sort: str = 'ultimo_visto',
                         direction: str = 'desc', favorito: Optional[bool] = None,
                         site: Optional[str] = None, uf: Optional[str] = None,
+                        preco_min: Optional[float] = None, preco_max: Optional[float] = None,
+                        localizacao: Optional[str] = None,
                         q: Optional[str] = None) -> Dict[str, Any]:
         """Pagina de anuncios com preco atual (oferta mais recente).
 
-        Levanta ValueError em sort/direction invalidos (api.py converte em 400).
+        Levanta ValueError em sort/direction/preco invalidos (api.py converte em 400).
         """
         if sort not in self._SORT_FIELDS:
             raise ValueError(f"sort invalido: {sort}")
@@ -193,6 +208,11 @@ class OfferStore:
             raise ValueError(f"direction invalido: {direction}")
         page = max(1, int(page))
         size = min(max(1, int(size)), 200)
+
+        preco_min = self._parse_preco(preco_min, 'preco_min')
+        preco_max = self._parse_preco(preco_max, 'preco_max')
+        if preco_min is not None and preco_max is not None and preco_min > preco_max:
+            raise ValueError("preco_min nao pode ser maior que preco_max")
 
         where = []
         params: List[Any] = []
@@ -205,6 +225,17 @@ class OfferStore:
         if uf:
             where.append('of.uf = ?')
             params.append(uf.upper())
+        if preco_min is not None:
+            # IS NOT NULL: oferta sem preco nao satisfaz faixa de preco
+            where.append('of.preco IS NOT NULL AND of.preco >= ?')
+            params.append(preco_min)
+        if preco_max is not None:
+            where.append('of.preco IS NOT NULL AND of.preco <= ?')
+            params.append(preco_max)
+        if localizacao:
+            # LIKE no SQLite ja e case-insensitive para ASCII (padrao)
+            where.append('of.localizacao LIKE ?')
+            params.append(f'%{localizacao}%')
         if q:
             where.append('(a.titulo LIKE ? OR a.link LIKE ?)')
             params.extend([f'%{q}%', f'%{q}%'])
@@ -247,6 +278,19 @@ class OfferStore:
             items = [self._row_to_anuncio(r) for r in rows]
             pages = max(1, (total + size - 1) // size)
             return {'items': items, 'total': total, 'page': page, 'pages': pages}
+        finally:
+            conn.close()
+
+    def listar_sites(self) -> List[str]:
+        """Sites distintos com anuncios — alimenta o dropdown de filtro."""
+        conn = db.connect(self.db_path)
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT site FROM anuncio"
+                " WHERE site IS NOT NULL AND site != ''"
+                " ORDER BY site COLLATE NOCASE"
+            ).fetchall()
+            return [r['site'] for r in rows]
         finally:
             conn.close()
 
@@ -430,5 +474,3 @@ class OfferStore:
             ]
         finally:
             conn.close()
-
-

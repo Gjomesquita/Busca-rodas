@@ -268,3 +268,83 @@ def test_marcar_todas_vistas_nao_conta_sem_novidades(store):
     store.registrar_verificacao([_oferta('a', 'https://x.com/a')])   # 1a: povoa
     store.registrar_verificacao([_oferta('a', 'https://x.com/a')])   # repetida: 0 novidades
     assert store.marcar_todas_vistas() == 0
+
+
+# ------------------------------------------------------------------
+# Filtros de preco e localizacao (aba Ofertas)
+# ------------------------------------------------------------------
+
+def test_filtro_preco_min_max(store_120):
+    res = store_120.listar_anuncios(preco_min=12000, preco_max=15000)
+    # precos = 10000 + i*100 -> i em [20, 50] -> 31 anuncios
+    assert res['total'] == 31
+    assert all(12000 <= it['preco_atual'] <= 15000 for it in res['items'])
+
+
+def test_filtro_preco_somente_min(store_120):
+    res = store_120.listar_anuncios(preco_min=20000)
+    # preco >= 20000 -> i >= 100 -> 20 anuncios
+    assert res['total'] == 20
+    assert all(it['preco_atual'] >= 20000 for it in res['items'])
+
+
+def test_filtro_preco_somente_max(store_120):
+    res = store_120.listar_anuncios(preco_max=10500)
+    # preco <= 10500 -> i <= 5 -> 6 anuncios
+    assert res['total'] == 6
+    assert all(it['preco_atual'] <= 10500 for it in res['items'])
+
+
+def test_filtro_preco_exclui_sem_preco(store):
+    store.registrar_verificacao([
+        _oferta('sem-preco', 'https://x.com/sp', preco=None),
+        _oferta('com-preco', 'https://x.com/cp', preco=100.0),
+    ])
+    res = store.listar_anuncios(preco_min=50)
+    assert res['total'] == 1
+    assert res['items'][0]['titulo'] == 'com-preco'
+
+
+def test_anuncio_sem_preco_aparece_sem_filtro(store):
+    store.registrar_verificacao([_oferta('sem-preco', 'https://x.com/sp', preco=None)])
+    assert store.listar_anuncios()['total'] == 1
+
+
+def test_filtro_preco_invalido_erro(store_120):
+    with pytest.raises(ValueError):
+        store_120.listar_anuncios(preco_min='caro')
+    with pytest.raises(ValueError):
+        store_120.listar_anuncios(preco_max=-1)
+
+
+def test_filtro_preco_min_maior_que_max_erro(store_120):
+    with pytest.raises(ValueError):
+        store_120.listar_anuncios(preco_min=100, preco_max=50)
+
+
+def test_filtro_preco_string_numerica_aceita(store_120):
+    # o frontend envia string ("45000") — API FastAPI converte, mas o
+    # store tambem deve tolerar por robustez
+    res = store_120.listar_anuncios(preco_min='15000', preco_max='16000')
+    assert res['total'] == 11   # i em [50, 60]
+
+
+def test_filtro_localizacao_parcial_case_insensitive(store_120):
+    res = store_120.listar_anuncios(localizacao='vila velha')
+    assert res['total'] == 120   # fixture usa 'Vila Velha, ES'
+    res2 = store_120.listar_anuncios(localizacao='velha')
+    assert res2['total'] == 120
+
+
+def test_filtro_localizacao_sem_match(store_120):
+    res = store_120.listar_anuncios(localizacao='Xique-Xique')
+    assert res['total'] == 0
+
+
+def test_filtro_localizacao_combina_com_site(store_120):
+    res = store_120.listar_anuncios(localizacao='Vila', site='olx')
+    assert res['total'] == 60   # metade dos 120 (sites alternados)
+
+
+def test_listar_sites(store_120):
+    assert store_120.listar_sites() == ['mercadolivre', 'olx']

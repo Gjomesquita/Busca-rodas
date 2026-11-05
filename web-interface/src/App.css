@@ -430,3 +430,29 @@
 .banner-novidades-lista a:hover {
   text-decoration: underline;
 }
+
+/* ===== Filtros de preco/localizacao da aba Ofertas ===== */
+.offers-filters .offers-input-localizacao {
+  flex: 0 1 190px;
+  min-width: 140px;
+  padding: 8px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+
+.offers-filters .offers-price-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.offers-filters .offers-input-preco {
+  width: 105px;
+  padding: 8px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+
+.offers-filters .offers-price-sep {
+  color: #666;
+}

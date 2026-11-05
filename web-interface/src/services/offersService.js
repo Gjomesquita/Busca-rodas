@@ -11,7 +11,7 @@ export const SORT_OPTIONS = [
 
 /**
  * Listagem paginada de anúncios (B-003).
- * params: { page, size, sort, dir, favorito, site, uf, q }
+ * params: { page, size, sort, dir, favorito, site, uf, preco_min, preco_max, localizacao, q }
  */
 export async function listarOfertas(params = {}) {
   const query = new URLSearchParams();
@@ -24,11 +24,27 @@ export async function listarOfertas(params = {}) {
   }
   if (params.site) query.set('site', params.site);
   if (params.uf) query.set('uf', params.uf);
+  if (params.preco_min !== undefined && params.preco_min !== null && params.preco_min !== '') {
+    query.set('preco_min', params.preco_min);
+  }
+  if (params.preco_max !== undefined && params.preco_max !== null && params.preco_max !== '') {
+    query.set('preco_max', params.preco_max);
+  }
+  if (params.localizacao) query.set('localizacao', params.localizacao);
   if (params.q) query.set('q', params.q);
 
   const response = await fetch(`${API_BASE}/ofertas?${query.toString()}`);
   if (!response.ok) {
     throw new Error(`Falha ao listar ofertas (${response.status})`);
+  }
+  return await response.json();
+}
+
+/** Sites distintos com anúncios — popula o dropdown de filtro de site. */
+export async function listarSites() {
+  const response = await fetch(`${API_BASE}/ofertas/sites`);
+  if (!response.ok) {
+    throw new Error(`Falha ao listar sites (${response.status})`);
   }
   return await response.json();
 }

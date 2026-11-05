@@ -184,6 +184,15 @@ async def test_notifications():
 
 
 # Ofertas endpoints (design: docs/DESENHO_ABA_OFERTAS.md)
+@app.get("/ofertas/sites")
+async def ofertas_sites():
+	"""Sites distintos com anuncios — alimenta o dropdown de filtro de site."""
+	try:
+		return {"sites": offer_store.listar_sites()}
+	except Exception as error:
+		raise HTTPException(status_code=500, detail=str(error))
+
+
 @app.get("/ofertas")
 async def listar_ofertas(
     page: int = 1,
@@ -193,13 +202,18 @@ async def listar_ofertas(
     favorito: Optional[bool] = None,
     site: Optional[str] = None,
     uf: Optional[str] = None,
+    preco_min: Optional[float] = None,
+    preco_max: Optional[float] = None,
+    localizacao: Optional[str] = None,
     q: Optional[str] = None,
 ):
-    """Listagem paginada de anuncios (B-003)"""
+    """Listagem paginada de anuncios (B-003) com filtros de preco/site/localizacao."""
     try:
         return offer_store.listar_anuncios(
             page=page, size=size, sort=sort, direction=dir,
-            favorito=favorito, site=site, uf=uf, q=q,
+            favorito=favorito, site=site, uf=uf,
+            preco_min=preco_min, preco_max=preco_max,
+            localizacao=localizacao, q=q,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
@@ -209,66 +223,66 @@ async def listar_ofertas(
 
 @app.post("/ofertas/{anuncio_id}/favorito")
 async def alternar_favorito(anuncio_id: int, payload: Dict[str, Any]):
-    """Toggle de favorito sobre o anuncio (B-004)"""
-    favorito = payload.get('favorito')
-    if not isinstance(favorito, bool):
-        raise HTTPException(status_code=400, detail="'favorito' deve ser boolean")
-    try:
-        offer_store.alternar_favorito(anuncio_id, favorito)
-        return {"status": "ok", "favorito": favorito}
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error))
-    except Exception as error:
-        raise HTTPException(status_code=500, detail=str(error))
+	"""Toggle de favorito sobre o anuncio (B-004)"""
+	favorito = payload.get('favorito')
+	if not isinstance(favorito, bool):
+		raise HTTPException(status_code=400, detail="'favorito' deve ser boolean")
+	try:
+		offer_store.alternar_favorito(anuncio_id, favorito)
+		return {"status": "ok", "favorito": favorito}
+	except LookupError as error:
+		raise HTTPException(status_code=404, detail=str(error))
+	except Exception as error:
+		raise HTTPException(status_code=500, detail=str(error))
 
 
 @app.get("/ofertas/novidades")
 async def ofertas_novidades(page: int = 1, size: int = 50):
-    """Novidades nao vistas (B-010)"""
-    try:
-        return offer_store.novidades_nao_vistas(page=page, size=size)
-    except Exception as error:
-        raise HTTPException(status_code=500, detail=str(error))
+	"""Novidades nao vistas (B-010)"""
+	try:
+		return offer_store.novidades_nao_vistas(page=page, size=size)
+	except Exception as error:
+		raise HTTPException(status_code=500, detail=str(error))
 
 
 @app.get("/verificacoes")
 async def listar_verificacoes(limit: int = 50):
-    """Lista de verificacoes para auditoria/debug do deep-link"""
-    return {"verificacoes": offer_store.listar_verificacoes(limit=limit)}
+	"""Lista de verificacoes para auditoria/debug do deep-link"""
+	return {"verificacoes": offer_store.listar_verificacoes(limit=limit)}
 
 
 @app.get("/verificacoes/{verificacao_id}/novidades")
 async def novidades_da_verificacao(verificacao_id: int):
-    """Ofertas descobridoras da verificacao (B-005, deep-link da notificacao)"""
-    return {
-        "verificacao_id": verificacao_id,
-        "novidades": offer_store.ofertas_da_verificacao(verificacao_id),
-    }
+	"""Ofertas descobridoras da verificacao (B-005, deep-link da notificacao)"""
+	return {
+		"verificacao_id": verificacao_id,
+		"novidades": offer_store.ofertas_da_verificacao(verificacao_id),
+	}
 
 
 @app.post("/verificacoes/{verificacao_id}/vista")
 async def marcar_vista(verificacao_id: int, payload: Optional[Dict[str, Any]] = None):
-    """Marca verificacao como Vista (B-009). Idempotente; body opcional."""
-    vista = (payload or {}).get('vista', True)
-    if not isinstance(vista, bool):
-        raise HTTPException(status_code=400, detail="'vista' deve ser boolean")
-    try:
-        offer_store.marcar_vista(verificacao_id, vista)
-        return {"status": "ok", "vista": vista}
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error))
-    except Exception as error:
-        raise HTTPException(status_code=500, detail=str(error))
+	"""Marca verificacao como Vista (B-009). Idempotente; body opcional."""
+	vista = (payload or {}).get('vista', True)
+	if not isinstance(vista, bool):
+		raise HTTPException(status_code=400, detail="'vista' deve ser boolean")
+	try:
+		offer_store.marcar_vista(verificacao_id, vista)
+		return {"status": "ok", "vista": vista}
+	except LookupError as error:
+		raise HTTPException(status_code=404, detail=str(error))
+	except Exception as error:
+		raise HTTPException(status_code=500, detail=str(error))
 
 
 @app.post("/verificacoes/vista-todas")
 async def marcar_todas_vistas():
-    """Marca todas as verificacoes nao-vistas com novidades (B-011)"""
-    try:
-        marcadas = offer_store.marcar_todas_vistas()
-        return {"status": "ok", "marcadas": marcadas}
-    except Exception as error:
-        raise HTTPException(status_code=500, detail=str(error))
+	"""Marca todas as verificacoes nao-vistas com novidades (B-011)"""
+	try:
+		marcadas = offer_store.marcar_todas_vistas()
+		return {"status": "ok", "marcadas": marcadas}
+	except Exception as error:
+		raise HTTPException(status_code=500, detail=str(error))
 
 
 # Cron scheduling endpoints
@@ -349,7 +363,7 @@ async def get_cron_status():
 	jobs = []
 	if scheduler.running:
 		jobs = [{"id": job.id, "name": job.name, "next_run": str(job.next_run_time)} for job in scheduler.get_jobs()]
-	
+
 	return {
 		"running": scheduler.running,
 		"jobs": jobs,

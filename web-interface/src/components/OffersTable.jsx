@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   listarOfertas,
+  listarSites,
   novidadesDaVerificacao,
   listarNovidadesNaoVistas,
   alternarFavorito,
@@ -31,6 +32,9 @@ const formatarData = (iso) => {
   return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 };
 
+// Campos textuais/numericos que passam pelo debounce (evita request a cada tecla)
+const LIMPAR_DEBOUNCE = { q: '', localizacao: '', preco_min: '', preco_max: '' };
+
 /**
  * Tabela paginada da aba Ofertas (design B-007/B-011).
  * props.verificacaoId: se presente (deep-link da notificação), mostra só as
@@ -52,17 +56,44 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
     q: '',
     site: '',
     favorito: '',
+    preco_min: '',
+    preco_max: '',
+    localizacao: '',
     sort: 'ultimo_visto',
     dir: 'desc'
   });
   const [page, setPage] = useState(1);
-  // Debounce da busca textual: evita request a cada tecla
-  const [qDebounced, setQDebounced] = useState('');
+  // Debounce dos filtros textuais/numericos: evita request a cada tecla
+  const [debounced, setDebounced] = useState(LIMPAR_DEBOUNCE);
+  // Sites distintos para o dropdown — carregados uma unica vez
+  const [sites, setSites] = useState([]);
 
   useEffect(() => {
-    const t = setTimeout(() => setQDebounced(filtros.q), 350);
+    listarSites()
+      .then((d) => setSites(d.sites || []))
+      .catch((e) => console.warn('Falha ao carregar sites para o filtro:', e));
+  }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebounced(prev => {
+        const proximo = {
+          q: filtros.q,
+          localizacao: filtros.localizacao,
+          preco_min: filtros.preco_min,
+          preco_max: filtros.preco_max
+        };
+        // identidade preservada quando nada mudou: nao dispara request a toa
+        return (
+          prev.q === proximo.q &&
+          prev.localizacao === proximo.localizacao &&
+          prev.preco_min === proximo.preco_min &&
+          prev.preco_max === proximo.preco_max
+        ) ? prev : proximo;
+      });
+    }, 350);
     return () => clearTimeout(t);
-  }, [filtros.q]);
+  }, [filtros.q, filtros.localizacao, filtros.preco_min, filtros.preco_max]);
 
   const carregar = async () => {
     if (primeiraCarga) {
@@ -98,7 +129,10 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
           dir: filtros.dir,
           favorito: filtros.favorito === '' ? undefined : filtros.favorito === 'true',
           site: filtros.site || undefined,
-          q: qDebounced || undefined
+          preco_min: debounced.preco_min === '' ? undefined : debounced.preco_min,
+          preco_max: debounced.preco_max === '' ? undefined : debounced.preco_max,
+          localizacao: debounced.localizacao || undefined,
+          q: debounced.q || undefined
         });
         setItems(data.items || []);
         setMeta({ total: data.total, page: data.page, pages: data.pages });
@@ -117,7 +151,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
   useEffect(() => {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [verificacaoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, qDebounced]);
+  }, [verificacaoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, debounced]);
 
   // B-011: acessar a aba (sem deep-link) marca tudo como Vista — dispara
   // quando a primeira carga termina (loading false). Recargas usam refreshing,
@@ -146,7 +180,8 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
   };
 
   const temFiltrosAtivos = useMemo(
-    () => filtros.q || filtros.site || filtros.favorito !== '',
+    () => filtros.q || filtros.site || filtros.localizacao ||
+      filtros.preco_min !== '' || filtros.preco_max !== '' || filtros.favorito !== '',
     [filtros]
   );
 
@@ -223,7 +258,36 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
             onChange={(e) => setFiltro('site', e.target.value)}
           >
             <option value="">Todos os sites</option>
+            {sites.map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
           </select>
+          <input
+            type="search"
+            className="offers-input-localizacao"
+            placeholder="📍 Localização..."
+            value={filtros.localizacao}
+            onChange={(e) => setFiltro('localizacao', e.target.value)}
+          />
+          <div className="offers-price-group">
+            <input
+              type="number"
+              className="offers-input-preco"
+              min="0"
+              placeholder="Preço mín"
+              value={filtros.preco_min}
+              onChange={(e) => setFiltro('preco_min', e.target.value)}
+            />
+            <span className="offers-price-sep">–</span>
+            <input
+              type="number"
+              className="offers-input-preco"
+              min="0"
+              placeholder="Preço máx"
+              value={filtros.preco_max}
+              onChange={(e) => setFiltro('preco_max', e.target.value)}
+            />
+          </div>
           <select
             value={filtros.favorito}
             onChange={(e) => setFiltro('favorito', e.target.value)}
@@ -251,8 +315,12 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
             <button
               className="offers-clear-filter"
               onClick={() => {
-                setFiltros({ q: '', site: '', favorito: '', sort: 'ultimo_visto', dir: 'desc' });
-                setQDebounced('');
+                setFiltros({
+                  q: '', site: '', favorito: '',
+                  preco_min: '', preco_max: '', localizacao: '',
+                  sort: 'ultimo_visto', dir: 'desc'
+                });
+                setDebounced(LIMPAR_DEBOUNCE);
                 setPage(1);
               }}
             >
