@@ -58,6 +58,21 @@ Ao clicar em "Ativar Notificações" com a correção da Rodada 1 no ar, surgira
 
 > ✅ Corrigido em 2026-10-21 (notificationService.js). A inscrição nova chegou intacta no backend (JSON válido com `keys.p256dh`/`auth`) → confirma que o par VAPID está correto e o pipeline de inscrição funciona.
 
+## Rodada 3 — push aceito pelo FCM mas não exibido (2026-11-05)
+
+Sintoma: "Testar Notificação" sem efeito visual, embora o backend reportasse sucesso.
+
+Diagnóstico por elo do pipeline (2026-11-05):
+- ✅ Backend → FCM: `POST /notifications/test` → `{"total":1,"sent":1,"failed":0}` — **o FCM aceitou o push** (sem exceção, sem 403/410). Exclui VAPID/chave privada/inscrição morta.
+- ✅ Vite servindo `sw.js` atualizado (`Cache-Control: no-cache`, ETag novo).
+- ❌ Exibição no Chrome: push entregue mas nada exibido.
+
+| # | Problema | Causa provável | Correção |
+|---|---|---|---|
+| 11 | Push aceito pelo FCM mas não exibido — service worker desatualizado no perfil do browser | A aba/vínculo do SW persistiu por vários dias sobre edições do `sw.js`; a inscrição de push ficou amarrada a uma versão velha/quebrada do SW (sem handler `push` vigente), que falha silenciosamente ao receber o evento | `chrome://serviceworker-internals` → Unregister → recarregar (Ctrl+Shift+R) → reativar notificações. Funcionou na 1ª tentativa |
+
+> ✅ Resolvido pelo usuário em 2026-11-05: unregister do SW + reativação → teste exibiu a notificação. Lição: ao editar `sw.js`, força-se atualização no browser (hard reload ou unregister) — o SW velho pode ficar amarrado à inscrição antiga sem sinalizar erro.
+
 ## Referências
 
 - Transcrição completa da investigação: `C:\Users\Jogos\AppData\Local\hermes\cache\delegation\live\deleg_b3e56124\task-0.log`
