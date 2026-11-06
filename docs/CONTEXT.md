@@ -24,6 +24,10 @@ _Avoid_: Busca, run, job, scrape
 Marcação do usuário sobre um Anúncio (não sobre uma Oferta) para acompanhamento prioritário. Um Anúncio favoritado mantém a marcação mesmo se as suas Ofertas mudarem de preço ou o Anúncio desaparecer das fontes (caso em que a tabela o mostra com "visto pela última vez").
 _Avoid_: Saved, bookmark, like
 
+**Exclusão (Excluded)**:
+Marcação manual do usuário sobre um Anúncio indicando que ele foi fechado na fonte. Estado mutável: se a fonte publicar o mesmo link de novo, a exclusão é desfeita automaticamente (reaparição, B-014) e o Anúncio volta visível. Não altera o histórico (Ofertas e Verificações intocadas). Diferente de Favorito (independem um do outro) e de Vista (leitura).
+_Avoid_: Deletada, apagada, bloqueada, removida
+
 **Vista (Seen)**:
 Estado de leitura, pelo usuário, das Novidades de uma Verificação. Marcar como vista não altera o histórico (a Oferta continua com a Verificação descobridora original); afeta apenas o que o deep-link da notificação mostra na próxima vez — só Novidades não vistas reaparecem.
 _Avoid_: Lida, consumida, limpa

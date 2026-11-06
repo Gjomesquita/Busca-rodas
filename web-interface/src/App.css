@@ -456,3 +456,28 @@
 .offers-filters .offers-price-sep {
   color: #666;
 }
+
+/* Exclusao de anuncios (docs/DESENHO_EXCLUSAO_OFERTAS.md §5) */
+.offers-banner-excluidos {
+  background: #f4f4f5;
+  border: 1px solid #d4d4d8;
+  color: #52525b;
+}
+.row-excluido td { opacity: 0.55; }
+.col-acoes { width: 44px; text-align: center; }
+.excluido-em {
+  font-size: 0.62rem;
+  color: #71717a;
+  margin-top: 2px;
+}
+.btn-excluir,
+.btn-restaurar {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 0.9rem;
+  opacity: 0.6;
+  padding: 2px 4px;
+}
+.btn-excluir:hover { opacity: 1; color: #b91c1c; }
+.btn-restaurar:hover { opacity: 1; color: #15803d; }

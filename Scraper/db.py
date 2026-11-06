@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS anuncio (
     imagem       TEXT,
     favorito     INTEGER NOT NULL DEFAULT 0,
     favorito_em  TEXT,
+    excluido     INTEGER NOT NULL DEFAULT 0,
+    excluido_em  TEXT,
     primeira_vez TEXT NOT NULL,
     ultimo_visto TEXT NOT NULL
 );
@@ -55,7 +57,7 @@ CREATE INDEX IF NOT EXISTS idx_oferta_capturada   ON oferta(capturada_em DESC);
 CREATE INDEX IF NOT EXISTS idx_anuncio_favorito   ON anuncio(favorito, ultimo_visto DESC);
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def get_db_path():
@@ -95,6 +97,29 @@ def init_db(db_path=None):
                 'INSERT INTO schema_info (version, criado_em) VALUES (?, datetime("now"))',
                 (SCHEMA_VERSION,)
             )
+        _migrar_v2(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def _migrar_v2(conn):
+    """v1 -> v2: colunas de exclusao do anuncio (desenho B-012/B-013).
+
+    Idempotente: verifica PRAGMA table_info antes de cada ALTER, pois DBs
+    criadas com a _SCHEMA atual ja possuem as colunas.
+    """
+    colunas = {r['name'] for r in conn.execute('PRAGMA table_info(anuncio)').fetchall()}
+    if 'excluido' not in colunas:
+        conn.execute('ALTER TABLE anuncio ADD COLUMN excluido INTEGER NOT NULL DEFAULT 0')
+    if 'excluido_em' not in colunas:
+        conn.execute('ALTER TABLE anuncio ADD COLUMN excluido_em TEXT')
+    # Indice da v2 criado aqui (depois das colunas existirem — _SCHEMA v2
+    # nao o declara porque DBs v1 migradas ainda nao teriam a coluna)
+    conn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_anuncio_excluido ON anuncio(excluido, ultimo_visto DESC)'
+    )
+    conn.execute(
+        'UPDATE schema_info SET version = ? WHERE version < ?',
+        (SCHEMA_VERSION, SCHEMA_VERSION)
+    )

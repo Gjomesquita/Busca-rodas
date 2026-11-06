@@ -32,6 +32,9 @@ export async function listarOfertas(params = {}) {
   }
   if (params.localizacao) query.set('localizacao', params.localizacao);
   if (params.q) query.set('q', params.q);
+  if (params.excluido !== undefined && params.excluido !== null && params.excluido !== '') {
+    query.set('excluido', params.excluido);
+  }
 
   const response = await fetch(`${API_BASE}/ofertas?${query.toString()}`);
   if (!response.ok) {
@@ -58,6 +61,28 @@ export async function alternarFavorito(anuncioId, favorito) {
   });
   if (!response.ok) {
     throw new Error(`Falha ao favoritar (${response.status})`);
+  }
+  return await response.json();
+}
+
+/** Exclusão do anúncio (B-012/B-015) — espelha alternarFavorito. */
+export async function alternarExclusao(anuncioId, excluido) {
+  const response = await fetch(`${API_BASE}/ofertas/${anuncioId}/exclusao`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ excluido })
+  });
+  if (!response.ok) {
+    throw new Error(`Falha ao ${excluido ? 'excluir' : 'restaurar'} anúncio (${response.status})`);
+  }
+  return await response.json();
+}
+
+/** Contador de anúncios excluídos — banner discreto do frontend. */
+export async function contarExcluidos() {
+  const response = await fetch(`${API_BASE}/ofertas/excluidos`);
+  if (!response.ok) {
+    throw new Error(`Falha ao contar excluídos (${response.status})`);
   }
   return await response.json();
 }

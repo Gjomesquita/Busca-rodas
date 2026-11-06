@@ -5,6 +5,8 @@ import {
   novidadesDaVerificacao,
   listarNovidadesNaoVistas,
   alternarFavorito,
+  alternarExclusao,
+  contarExcluidos,
   marcarVista,
   marcarTodasVistas,
   SORT_OPTIONS
@@ -40,7 +42,7 @@ const LIMPAR_DEBOUNCE = { q: '', localizacao: '', preco_min: '', preco_max: '' }
  * props.verificacaoId: se presente (deep-link da notificação), mostra só as
  * novidades daquela verificação e a marca como Vista (B-006).
  */
-export default function OffersTable({ verificacaoId, onLimparFiltro }) {
+export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosInicial }) {
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);        // primeira carga: tela cheia
@@ -60,9 +62,12 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
     preco_max: '',
     localizacao: '',
     sort: 'ultimo_visto',
-    dir: 'desc'
+    dir: 'desc',
+    excluido: false
   });
   const [page, setPage] = useState(1);
+  // Contador discreto de excluidos — banner de descoberta (desenho §5.4)
+  const [contagemExcluidos, setContagemExcluidos] = useState(0);
   // Debounce dos filtros textuais/numericos: evita request a cada tecla
   const [debounced, setDebounced] = useState(LIMPAR_DEBOUNCE);
   // Sites distintos para o dropdown — carregados uma unica vez
@@ -94,6 +99,12 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
     }, 350);
     return () => clearTimeout(t);
   }, [filtros.q, filtros.localizacao, filtros.preco_min, filtros.preco_max]);
+
+  const carregarContagemExcluidos = () => {
+    contarExcluidos()
+      .then((d) => setContagemExcluidos(d.total || 0))
+      .catch((e) => console.warn('Falha ao contar excluídos:', e));
+  };
 
   const carregar = async () => {
     if (primeiraCarga) {
@@ -132,11 +143,13 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
           preco_min: debounced.preco_min === '' ? undefined : debounced.preco_min,
           preco_max: debounced.preco_max === '' ? undefined : debounced.preco_max,
           localizacao: debounced.localizacao || undefined,
-          q: debounced.q || undefined
+          q: debounced.q || undefined,
+          excluido: filtros.excluido ? true : undefined
         });
         setItems(data.items || []);
         setMeta({ total: data.total, page: data.page, pages: data.pages });
         setModoVerificacao(false);
+        carregarContagemExcluidos();
       }
     } catch (e) {
       setError(e.message);
@@ -151,7 +164,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
   useEffect(() => {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [verificacaoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, debounced]);
+  }, [verificacaoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, filtros.excluido, debounced]);
 
   // B-011: acessar a aba (sem deep-link) marca tudo como Vista — dispara
   // quando a primeira carga termina (loading false). Recargas usam refreshing,
@@ -162,6 +175,14 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verificacaoId, loading]);
+
+  // Deep-link do push de reaparicao (QA #1): abre direto no modo Excluidos
+  useEffect(() => {
+    if (excluidosInicial) {
+      alternarModoExcluidos(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [excluidosInicial]);
 
   const toggleFavorito = async (item) => {
     try {
@@ -174,6 +195,33 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
     }
   };
 
+  // B-012: exclusão otimista — remove a linha imediatamente, POST em
+  // background; erro → recarrega a listagem (rollback do item).
+  const excluirAnuncio = async (item) => {
+    setItems(prev => prev.filter(it => it.id !== item.id));
+    setMeta(prev => ({ ...prev, total: Math.max(0, prev.total - 1) }));
+    setContagemExcluidos(c => c + 1);
+    try {
+      await alternarExclusao(item.id, true);
+    } catch (e) {
+      console.error('Falha ao excluir anúncio:', e);
+      carregar(); // rollback: traz o item de volta com o estado real
+    }
+  };
+
+  // B-015: reverter exclusão a partir do modo "Excluídos".
+  const restaurarAnuncio = async (item) => {
+    setItems(prev => prev.filter(it => it.id !== item.id));
+    setMeta(prev => ({ ...prev, total: Math.max(0, prev.total - 1) }));
+    setContagemExcluidos(c => Math.max(0, c - 1));
+    try {
+      await alternarExclusao(item.id, false);
+    } catch (e) {
+      console.error('Falha ao restaurar anúncio:', e);
+      carregar();
+    }
+  };
+
   const setFiltro = (campo, valor) => {
     setFiltros(prev => ({ ...prev, [campo]: valor }));
     setPage(1);
@@ -181,7 +229,8 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
 
   const temFiltrosAtivos = useMemo(
     () => filtros.q || filtros.site || filtros.localizacao ||
-      filtros.preco_min !== '' || filtros.preco_max !== '' || filtros.favorito !== '',
+      filtros.preco_min !== '' || filtros.preco_max !== '' || filtros.favorito !== '' ||
+      filtros.excluido,
     [filtros]
   );
 
@@ -192,6 +241,18 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
         ? { ...prev, sort: campo, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
         : { ...prev, sort: campo, dir: 'asc' }
     );
+    setPage(1);
+  };
+
+  // Entrar no modo Excluidos: ordena pela exclusao mais recente (desenho §4);
+  // sair: volta ao padrao da aba. Cliques no header seguem livres depois.
+  const alternarModoExcluidos = (ativo) => {
+    setFiltros(prev => ({
+      ...prev,
+      excluido: ativo,
+      sort: ativo ? 'excluido_em' : 'ultimo_visto',
+      dir: 'desc'
+    }));
     setPage(1);
   };
 
@@ -208,6 +269,19 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
       style={{ opacity: refreshing ? 0.6 : 1, transition: 'opacity 0.15s' }}
     >
       {error && <div className="offers-error">Erro: {error}</div>}
+
+      {contagemExcluidos > 0 && !filtros.excluido && !modoVerificacao && (
+        <div className="offers-banner offers-banner-excluidos">
+          <span>🗑 {contagemExcluidos} anúncio(s) excluído(s) por você</span>
+          <button
+            className="offers-clear-filter"
+            onClick={() => alternarModoExcluidos(true)}
+            title="Ver lista de excluídos (é possível restaurar)"
+          >
+            Ver excluídos
+          </button>
+        </div>
+      )}
 
       {novidadesBanner && novidadesBanner.total > 0 && !modoVerificacao && (
         <div className="offers-banner offers-banner-novidades">
@@ -297,6 +371,14 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
             <option value="false">Não favoritos</option>
           </select>
           <select
+            value={filtros.excluido ? 'excluidos' : 'ativos'}
+            onChange={(e) => alternarModoExcluidos(e.target.value === 'excluidos')}
+            title="Excluído = anúncio que você marcou como fechado; reaparece sozinho se voltar à fonte"
+          >
+            <option value="ativos">Ativos</option>
+            <option value="excluidos">🗑 Excluídos</option>
+          </select>
+          <select
             value={`${filtros.sort}:${filtros.dir}`}
             onChange={(e) => {
               const [sort, dir] = e.target.value.split(':');
@@ -318,7 +400,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
                 setFiltros({
                   q: '', site: '', favorito: '',
                   preco_min: '', preco_max: '', localizacao: '',
-                  sort: 'ultimo_visto', dir: 'desc'
+                  sort: 'ultimo_visto', dir: 'desc', excluido: false
                 });
                 setDebounced(LIMPAR_DEBOUNCE);
                 setPage(1);
@@ -347,18 +429,23 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
             <th className="th-sort" onClick={() => ordenar('localizacao')}>Localização {seta('localizacao')}</th>
             <th className="th-sort" onClick={() => ordenar('primeira_vez')}>Primeira vez {seta('primeira_vez')}</th>
             <th className="th-sort" onClick={() => ordenar('ultimo_visto')}>Última vez {seta('ultimo_visto')}</th>
+            <th className="col-acoes"></th>
           </tr>
         </thead>
         <tbody>
           {items.length === 0 && (
             <tr>
-              <td colSpan={8} className="offers-empty">
+              <td colSpan={9} className="offers-empty">
                 Nenhuma oferta encontrada.
               </td>
             </tr>
           )}
           {items.map(item => (
-            <tr key={`${item.id}-${item.link}`} className={item.favorito ? 'row-fav' : ''}>
+            <tr
+              key={`${item.id}-${item.link}`}
+              className={`${item.favorito ? 'row-fav' : ''} ${item.excluido ? 'row-excluido' : ''}`.trim()}
+              title={item.excluido && item.excluido_em ? `Excluído em ${formatarData(item.excluido_em)}` : undefined}
+            >
               <td className="col-fav">
                 <button
                   className={`fav-star ${item.favorito ? 'active' : ''}`}
@@ -395,6 +482,30 @@ export default function OffersTable({ verificacaoId, onLimparFiltro }) {
               <td title={item.localizacao || ''}>{truncar(item.localizacao, LIMITE_LOCALIZACAO)}</td>
               <td>{formatarData(item.primeira_vez ?? item.capturada_em)}</td>
               <td>{formatarData(item.ultimo_visto ?? item.capturada_em)}</td>
+              <td className="col-acoes">
+                {item.excluido ? (
+                  <>
+                  <button
+                    className="btn-restaurar"
+                    title="Restaurar — anúncio voltou a estar ativo"
+                    onClick={() => restaurarAnuncio(item)}
+                  >
+                    ↩
+                  </button>
+                  <div className="excluido-em" title={`Excluído em ${formatarData(item.excluido_em)}`}>
+                    {item.excluido_em ? formatarData(item.excluido_em).slice(0, 5) : ''}
+                  </div>
+                </>
+              ) : (
+                  <button
+                    className="btn-excluir"
+                    title="Excluir — anúncio fechado (volta sozinho se reaparecer na fonte)"
+                    onClick={() => excluirAnuncio(item)}
+                  >
+                    🗑
+                  </button>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

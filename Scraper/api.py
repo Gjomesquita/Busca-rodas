@@ -89,12 +89,27 @@ async def _run_scrape_job(from_cron: bool = False) -> None:
 		if resumo and resumo.get('novidades'):
 			novidades = resumo['novidades']
 			print(f"Found {len(novidades)} new offers (verificacao {resumo['verificacao_id']}), sending notifications...")
-			notification_service.send_new_offers_notification(
-				novidades, verificacao_id=resumo['verificacao_id']
-			)
+			try:
+				notification_service.send_new_offers_notification(
+					novidades, verificacao_id=resumo['verificacao_id']
+				)
+			except Exception as notify_error:
+				print(f"Erro ao notificar novidades: {notify_error}")
 		else:
 			print("No new offers found")
-			
+
+		# B-014: anuncios excluidos que reapareceram na fonte — notificacao
+		# decidida pelo usuario (2026-11-05 §7b): quer saber que voltou.
+		if resumo and resumo.get('reaparecidos'):
+			reaparecidos = resumo['reaparecidos']
+			print(f"{len(reaparecidos)} anuncio(s) excluido(s) reapareceram, notifying...")
+			try:
+				notification_service.send_new_offers_notification(
+					reaparecidos, tipo='reaparecido'
+				)
+			except Exception as notify_error:
+				print(f"Erro ao notificar reaparecidos: {notify_error}")
+
 	except Exception as error:
 		print(f"Scheduled scrape job failed: {error}")
 	finally:
@@ -206,17 +221,48 @@ async def listar_ofertas(
     preco_max: Optional[float] = None,
     localizacao: Optional[str] = None,
     q: Optional[str] = None,
+    excluido: Optional[bool] = None,
 ):
-    """Listagem paginada de anuncios (B-003) com filtros de preco/site/localizacao."""
+    """Listagem paginada de anuncios (B-003) com filtros de preco/site/localizacao.
+
+    B-013: excluido=None (default) lista so ativos; true lista so os excluidos.
+    """
     try:
         return offer_store.listar_anuncios(
             page=page, size=size, sort=sort, direction=dir,
             favorito=favorito, site=site, uf=uf,
             preco_min=preco_min, preco_max=preco_max,
-            localizacao=localizacao, q=q,
+            localizacao=localizacao, q=q, excluido=excluido,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.get("/ofertas/excluidos")
+async def contar_excluidos():
+    """Total de anuncios excluidos — contador discreto do frontend."""
+    try:
+        return {"total": offer_store.contar_excluidos()}
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/ofertas/{anuncio_id}/exclusao")
+async def alternar_exclusao(anuncio_id: int, payload: Dict[str, Any]):
+    """Exclusao do anuncio (B-012/B-015) — espelha o contrato de /favorito.
+
+    Idempotente; exclusao e temporaria: reaparecer na fonte des-faz (B-014).
+    """
+    excluido = payload.get('excluido')
+    if not isinstance(excluido, bool):
+        raise HTTPException(status_code=400, detail="'excluido' deve ser boolean")
+    try:
+        offer_store.alternar_exclusao(anuncio_id, excluido)
+        return {"status": "ok", "excluido": excluido}
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
     except Exception as error:
         raise HTTPException(status_code=500, detail=str(error))
 

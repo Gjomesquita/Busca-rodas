@@ -83,15 +83,21 @@ class OfferStore:
                 verificacao_id = cur.lastrowid
 
                 novidades: List[Dict[str, Any]] = []
+                reaparecidos: List[Dict[str, Any]] = []
                 for oferta in ofertas:
-                    novidade = self._gravar_oferta(conn, verificacao_id, oferta, agora, primeira_execucao)
+                    novidade, reaparecido = self._gravar_oferta(
+                        conn, verificacao_id, oferta, agora, primeira_execucao
+                    )
                     if novidade is not None:
                         novidades.append(novidade)
+                    if reaparecido is not None:
+                        reaparecidos.append(reaparecido)
 
                 conn.commit()
                 return {
                     'verificacao_id': verificacao_id,
                     'novidades': novidades,
+                    'reaparecidos': reaparecidos,
                     'primeira_execucao': primeira_execucao,
                 }
             finally:
@@ -102,10 +108,16 @@ class OfferStore:
         return row['n'] == 0
 
     def _gravar_oferta(self, conn, verificacao_id: int, oferta: Dict[str, Any],
-                       agora: str, primeira_execucao: bool) -> Optional[Dict[str, Any]]:
+                       agora: str, primeira_execucao: bool):
+        """Grava a oferta; retorna (novidade|None, reaparecido|None).
+
+        B-014: anuncio excluido cujo link volta na fonte e auto-desexcluido
+        (exclusao e estado mutavel — glossario "Exclusao") e reportado como
+        reaparecido para disparo de notificacao.
+        """
         link = normalizar_link(oferta.get('link', ''))
         if not link:
-            return None
+            return None, None
 
         titulo = oferta.get('titulo', '')
         site = oferta.get('site', '')
@@ -117,9 +129,10 @@ class OfferStore:
                 preco = None
 
         row = conn.execute(
-            'SELECT id FROM anuncio WHERE link = ?', (link,)
+            'SELECT id, excluido FROM anuncio WHERE link = ?', (link,)
         ).fetchone()
 
+        reaparecido = None
         descobridora = 0
         if row is None:
             # Anuncio nunca visto — descobridora=1 (exceto na 1a execucao,
@@ -133,6 +146,20 @@ class OfferStore:
             anuncio_id = cur.lastrowid
         else:
             anuncio_id = row['id']
+            if row['excluido']:
+                # Auto-reaparição (B-014): a fonte publicou o link de novo.
+                conn.execute(
+                    'UPDATE anuncio SET excluido = 0, excluido_em = NULL WHERE id = ?',
+                    (anuncio_id,)
+                )
+                reaparecido = {
+                    'anuncio_id': anuncio_id,
+                    'link': link,
+                    'titulo': titulo,
+                    'site': site,
+                    'preco': preco,
+                    'localizacao': oferta.get('localizacao'),
+                }
             conn.execute(
                 'UPDATE anuncio SET ultimo_visto = ?, titulo = ?, imagem = COALESCE(?, imagem)'
                 ' WHERE id = ?',
@@ -161,8 +188,8 @@ class OfferStore:
                 'site': site,
                 'preco': preco,
                 'localizacao': oferta.get('localizacao'),
-            }
-        return None
+            }, None
+        return None, reaparecido
 
     # ------------------------------------------------------------------
     # B-003 — listagem paginada de anuncios
@@ -176,6 +203,7 @@ class OfferStore:
         'site': 'a.site',
         'localizacao': 'of.localizacao',
         'favorito': 'a.favorito',
+        'excluido_em': 'a.excluido_em',
     }
     _DIRECTIONS = {'asc': 'ASC', 'desc': 'DESC'}
 
@@ -197,10 +225,13 @@ class OfferStore:
                         site: Optional[str] = None, uf: Optional[str] = None,
                         preco_min: Optional[float] = None, preco_max: Optional[float] = None,
                         localizacao: Optional[str] = None,
-                        q: Optional[str] = None) -> Dict[str, Any]:
+                        q: Optional[str] = None,
+                        excluido: Optional[bool] = None) -> Dict[str, Any]:
         """Pagina de anuncios com preco atual (oferta mais recente).
 
         Levanta ValueError em sort/direction/preco invalidos (api.py converte em 400).
+        B-013: excluido=None (default) lista so ativos; excluido=True lista
+        so os excluidos (modo Restaurar).
         """
         if sort not in self._SORT_FIELDS:
             raise ValueError(f"sort invalido: {sort}")
@@ -216,6 +247,9 @@ class OfferStore:
 
         where = []
         params: List[Any] = []
+        # B-013: por padrao so ativos; excluido=True lista so os excluidos
+        where.append('a.excluido = ?')
+        params.append(1 if excluido else 0)
         if favorito is not None:
             where.append('a.favorito = ?')
             params.append(1 if favorito else 0)
@@ -264,7 +298,7 @@ class OfferStore:
             rows = conn.execute(
                 f"""
                 SELECT a.id, a.link, a.titulo, a.site, a.imagem, a.favorito,
-                       a.primeira_vez, a.ultimo_visto,
+                       a.primeira_vez, a.ultimo_visto, a.excluido, a.excluido_em,
                        of.preco AS preco_atual, of.localizacao, of.uf,
                        of.data_leilao
                 {base_join}
@@ -303,6 +337,8 @@ class OfferStore:
             'imagem': r['imagem'],
             'favorito': bool(r['favorito']),
             'primeira_vez': r['primeira_vez'],
+            'excluido': bool(r['excluido']),
+            'excluido_em': r['excluido_em'],
             'ultimo_visto': r['ultimo_visto'],
             'preco_atual': r['preco_atual'],
             'localizacao': r['localizacao'],
@@ -328,6 +364,39 @@ class OfferStore:
                 return favorito
             finally:
                 conn.close()
+
+    # ------------------------------------------------------------------
+    # B-012 / B-015 — exclusao (estado do Anuncio, mutavel)
+    # ------------------------------------------------------------------
+
+    def alternar_exclusao(self, anuncio_id: int, excluido: bool) -> bool:
+        """Marca/desmarca o anuncio como excluido. Idempotente.
+
+        Invariante: nunca toca em oferta nem verificacao — so no anuncio.
+        """
+        with _lock:
+            conn = db.connect(self.db_path)
+            try:
+                cur = conn.execute(
+                    'UPDATE anuncio SET excluido = ?, excluido_em = ? WHERE id = ?',
+                    (1 if excluido else 0, _now_iso() if excluido else None, anuncio_id)
+                )
+                conn.commit()
+                if cur.rowcount == 0:
+                    raise LookupError(f'anuncio {anuncio_id} nao existe')
+                return excluido
+            finally:
+                conn.close()
+
+    def contar_excluidos(self) -> int:
+        """Total de anuncios excluidos — alimenta o contador do frontend."""
+        conn = db.connect(self.db_path)
+        try:
+            return conn.execute(
+                'SELECT COUNT(*) AS n FROM anuncio WHERE excluido = 1'
+            ).fetchone()['n']
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------------
     # B-005 — ofertas descobridoras de uma verificacao (deep-link)

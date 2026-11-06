@@ -159,9 +159,29 @@ Aguardando reflexão mais profunda do usuário. Recomendação inicial: **Cenár
 
 ---
 
+## 7. 🔍 Detecção automática de anúncios fechados (backlog)
+
+**Origem**: desenho da exclusão de ofertas (`docs/DESENHO_EXCLUSAO_OFERTAS.md` §8, 2026-11-05).
+
+**Problema**: anúncios fechados continuam na aba Ofertas; e há anúncios ativos cujo `ultimo_visto` não atualiza (o scraper coleta só a página 1 de cada busca, sem paginação; site inteiro pode falhar silenciosamente). Ausência na verificação é evidência fraca de fechamento.
+
+**Tarefa** (abordagem híbrida recomendada):
+- Marcar "suspeitos": anúncios não vistos em N verificações consecutivas **com o site OK** (verificação saudável = HTTP 200 + ≥1 resultado)
+- Botão "Verificar links" sonda os suspeitos diretamente (GET no link; 404/página "removido" = fechado)
+- Usuário confirma com 1 clique (ou auto-exclusão dos 404 inequívocos)
+
+**Dependências**: contagem de verificações consecutivas por anúncio/site; padrões de página "removido" por site; orçamento de requests anti-bot (sonda só suspeitos).
+
+**Questão em aberto**: auto-excluir 404 inequívocos ou sempre pedir confirmação?
+
+**Pré-requisito (decisão do usuário 2026-11-05)**: **coleta paginada** — o scraper hoje coleta só a página 1 de cada busca (`_search_model`, um request sem loop), o que gera falsos "desaparecimentos" (anúncio cai para a página 2 e não é visto). Melhorar para coleta paginada (loop com limit de segurança e detectar fim de paginação por site) diminui a taxa de suspeitos falsos e é pré-requisito para N confiável de "verificações consecutivas sem aparecer".
+
+---
+
 ## Histórico
 
 | Data | Notas |
 |------|-------|
 | 2026-07-07 | Sessão de domain modeling inicial — perguntas abertas registradas |
 | 2026-10-21 | Sessão de grill (aba Ofertas): backlog de normalização de localização/UF (seção 6); SQLite decidido para o histórico de ofertas |
+| 2026-11-05 | Exclusão de ofertas aprovada (`DESENHO_EXCLUSAO_OFERTAS.md`); detecção automática de fechamento virou backlog (seção 7) |

@@ -105,17 +105,26 @@ class NotificationService:
         
         return summary
     
-    def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None):
+    def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None,
+                                     tipo: str = 'novidade'):
         """Send notification about new vehicle offers.
 
         verificacao_id vai no payload para o deep-link da aba Ofertas
         (?tab=ofertas&verificacao=X) — design B-006.
+
+        tipo='reaparecido' (B-014): copy e deep-link proprios — abre o modo
+        Excluidos da aba Ofertas, onde o anuncio que voltou esta visivel
+        (o deep-link por verificacao listaria so descobridora=1, que o
+        reaparecido nao e).
         """
         if not new_offers:
             return
-        
+
         count = len(new_offers)
-        title = f"🚗 {count} nova(s) oferta(s) encontrada(s)!"
+        if tipo == 'reaparecido':
+            title = f"🔁 {count} anúncio(s) excluído(s) voltou(aram)!"
+        else:
+            title = f"🚗 {count} nova(s) oferta(s) encontrada(s)!"
         
         # Create body with sample offers
         sample_offers = new_offers[:3]  # Show first 3 offers
@@ -130,11 +139,15 @@ class NotificationService:
             body += f"\n... e mais {count - 3} oferta(s)"
         
         data = {
-            "type": "new_offers",
+            "type": "new_offers" if tipo != "reaparecido" else "reappeared",
             "count": count,
             "offers": new_offers[:5]  # Include first 5 offers in data
         }
-        if verificacao_id is not None:
+        if tipo == 'reaparecido':
+            # QA #1: deep-link abre o modo Excluidos (unico lugar onde o
+            # reaparecido fica visivel — listar_anuncios(excluido=True))
+            data["url"] = "/?tab=ofertas&excluidos=1"
+        elif verificacao_id is not None:
             # Deep-link: front abre a aba Ofertas filtrada e marca como Vista
             data["verificacao_id"] = verificacao_id
             data["url"] = f"/?tab=ofertas&verificacao={verificacao_id}"

@@ -348,3 +348,153 @@ def test_filtro_localizacao_combina_com_site(store_120):
 
 def test_listar_sites(store_120):
     assert store_120.listar_sites() == ['mercadolivre', 'olx']
+
+
+# ------------------------------------------------------------------
+# B-012/B-013/B-015 — exclusao do anuncio
+# ------------------------------------------------------------------
+
+def test_excluir_remove_da_listagem(store):
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a'), _oferta('b', 'https://x.com/b')])
+    anuncio = store.listar_anuncios()['items'][0]
+
+    store.alternar_exclusao(anuncio['id'], True)
+
+    ativos = store.listar_anuncios()
+    assert ativos['total'] == 1
+    assert ativos['items'][0]['id'] != anuncio['id']
+
+
+def test_listar_somente_excluidos(store):
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a'), _oferta('b', 'https://x.com/b')])
+    alvo = store.listar_anuncios()['items'][0]
+    store.alternar_exclusao(alvo['id'], True)
+
+    res = store.listar_anuncios(excluido=True)
+    assert res['total'] == 1
+    item = res['items'][0]
+    assert item['id'] == alvo['id']
+    assert item['excluido'] is True
+    assert item['excluido_em'] is not None
+    assert store.contar_excluidos() == 1
+
+
+def test_reverter_exclusao_restaura(store):
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')])
+    anuncio = store.listar_anuncios()['items'][0]
+    store.alternar_exclusao(anuncio['id'], True)
+    assert store.listar_anuncios()['total'] == 0
+
+    store.alternar_exclusao(anuncio['id'], False)
+
+    res = store.listar_anuncios()
+    assert res['total'] == 1
+    assert res['items'][0]['excluido'] is False
+    assert res['items'][0]['excluido_em'] is None
+
+
+def test_exclusao_idempotente(store):
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')])
+    anuncio = store.listar_anuncios()['items'][0]
+    store.alternar_exclusao(anuncio['id'], True)
+    store.alternar_exclusao(anuncio['id'], True)   # idempotente
+    assert store.contar_excluidos() == 1
+
+
+def test_exclusao_inexistente_404(store):
+    with pytest.raises(LookupError):
+        store.alternar_exclusao(9999, True)
+
+
+def test_exclusao_nao_toca_historico(store):
+    """Invariante: exclusao preserva ofertas/verificacoes (fotografia temporal)."""
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')])   # 1a: povoa
+    res = store.registrar_verificacao([_oferta('b', 'https://x.com/b')])  # b: descobridora
+    anuncio = store.listar_anuncios()['items'][0]
+    store.alternar_exclusao(anuncio['id'], True)
+
+    # oferta da verificacao continua consultavel; verificacoes intactas
+    assert len(store.ofertas_da_verificacao(res['verificacao_id'])) == 1
+    assert len(store.listar_verificacoes()) == 2
+
+
+def test_sort_excluido_em(store):
+    store.registrar_verificacao([
+        _oferta('a', 'https://x.com/a'), _oferta('b', 'https://x.com/b'),
+    ])
+    items = {it['titulo']: it['id'] for it in store.listar_anuncios()['items']}
+    store.alternar_exclusao(items['a'], True)
+    store.alternar_exclusao(items['b'], True)
+
+    res = store.listar_anuncios(excluido=True, sort='excluido_em', direction='desc')
+    assert res['total'] == 2
+    ems = [it['excluido_em'] for it in res['items']]
+    assert ems == sorted(ems, reverse=True)
+
+
+# ------------------------------------------------------------------
+# B-014 — auto-reaparição de anuncio excluido
+# ------------------------------------------------------------------
+
+def test_anuncio_excluido_reaparece_visivel_e_notifica(store):
+    store.registrar_verificacao([_oferta('Fiesta', 'https://x.com/fiesta')])
+    anuncio = store.listar_anuncios()['items'][0]
+    store.alternar_exclusao(anuncio['id'], True)
+    assert store.listar_anuncios()['total'] == 0
+
+    res = store.registrar_verificacao([_oferta('Fiesta', 'https://x.com/fiesta', preco=41000)])
+
+    assert len(res['reaparecidos']) == 1
+    assert res['reaparecidos'][0]['anuncio_id'] == anuncio['id']
+    # volta visivel, nao-excluido
+    ativos = store.listar_anuncios()
+    assert ativos['total'] == 1
+    assert ativos['items'][0]['excluido'] is False
+    assert ativos['items'][0]['excluido_em'] is None
+    # oferta nova registrada (historico cresce)
+    assert len(store.ofertas_da_verificacao(res['verificacao_id'])) == 0  # repetido nao e descobridora
+    assert store.contar_excluidos() == 0
+
+
+def test_reaparecido_nao_e_novidade(store):
+    store.registrar_verificacao([_oferta('Fiesta', 'https://x.com/fiesta')])
+    anuncio = store.listar_anuncios()['items'][0]
+    store.alternar_exclusao(anuncio['id'], True)
+    res = store.registrar_verificacao([_oferta('Fiesta', 'https://x.com/fiesta')])
+    assert res['novidades'] == []          # anuncio ja conhecido
+    assert len(res['reaparecidos']) == 1
+
+
+def test_anuncio_excluido_nao_reaparecido_continua_oculto(store):
+    """Exclusao sobrevive a verificacoes em que o anuncio NAO aparece."""
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a'), _oferta('b', 'https://x.com/b')])
+    por_titulo = {it['titulo']: it['id'] for it in store.listar_anuncios()['items']}
+    store.alternar_exclusao(por_titulo['a'], True)
+
+    store.registrar_verificacao([_oferta('b', 'https://x.com/b')])
+
+    res = store.listar_anuncios()
+    assert res['total'] == 1
+    assert res['items'][0]['titulo'] == 'b'
+    assert store.listar_anuncios(excluido=True)['total'] == 1
+
+
+# ------------------------------------------------------------------
+# Decisao 7a do desenho: favorito sobrevive a exclusao + reaparicao
+# ------------------------------------------------------------------
+
+def test_favorito_preservado_atraves_de_exclusao_e_reaparicao(store):
+    """Exclusao nao toca favorito; reaparicao o mantem (decisao 7a, 2026-11-05)."""
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')])
+    alvo = next(i for i in store.listar_anuncios()['items'] if i['link'] == 'https://x.com/a')
+    store.alternar_favorito(alvo['id'], True)
+
+    store.alternar_exclusao(alvo['id'], True)
+    ativos = [i['id'] for i in store.listar_anuncios()['items']]
+    assert alvo['id'] not in ativos
+
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')])
+    itens = {i['id']: i for i in store.listar_anuncios()['items']}
+    assert alvo['id'] in itens
+    assert itens[alvo['id']]['favorito'] is True
+    assert itens[alvo['id']]['excluido'] is False

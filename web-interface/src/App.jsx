@@ -14,6 +14,7 @@ function App() {
   const [results, setResults] = useState([]);
   const [activeTab, setActiveTab] = useState('search');
   const [verificacaoDeepLink, setVerificacaoDeepLink] = useState(null);
+  const [excluidosDeepLink, setExcluidosDeepLink] = useState(false);
   const [filters, setFilters] = useState({
     search: '',
     site: '',
@@ -56,9 +57,14 @@ function App() {
     // Deep-link da notificacao (B-006): /?tab=ofertas&verificacao=X
     const params = new URLSearchParams(window.location.search);
     const verificacao = params.get('verificacao');
+    const excluidos = params.get('excluidos');
     if (params.get('tab') === 'ofertas' && verificacao) {
       setActiveTab('ofertas');
       setVerificacaoDeepLink(Number(verificacao));
+    } else if (params.get('tab') === 'ofertas' && excluidos) {
+      // Push de reaparicao (B-014/QA#1): abre o modo Excluidos
+      setActiveTab('ofertas');
+      setExcluidosDeepLink(true);
     }
   }, []);
 
@@ -101,7 +107,7 @@ function App() {
           </button>
           <button 
             className={`tab-button ${activeTab === 'ofertas' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('ofertas'); setVerificacaoDeepLink(null); }}
+            onClick={() => { setActiveTab('ofertas'); setVerificacaoDeepLink(null); setExcluidosDeepLink(false); }}
           >
             📋 Ofertas
           </button>
@@ -145,6 +151,7 @@ function App() {
           <section>
             <OffersTable
               verificacaoId={verificacaoDeepLink}
+              excluidosInicial={excluidosDeepLink}
               onLimparFiltro={() => {
                 setVerificacaoDeepLink(null);
                 window.history.replaceState({}, '', window.location.pathname);
