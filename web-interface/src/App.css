@@ -364,6 +364,19 @@
   color: #1a73e8;
 }
 
+/* Preço em destaque na aba Ofertas: badge escuro com fonte grande e branca */
+.offer-preco {
+  display: inline-block;
+  background: #1e293b;
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 6px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .offers-empty {
   text-align: center;
   color: #999;

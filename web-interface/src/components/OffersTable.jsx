@@ -477,7 +477,11 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
                   {truncar(item.titulo, LIMITE_TITULO)}
                 </a>
               </td>
-              <td>{formatarPreco(item.preco_atual ?? item.preco)}</td>
+              <td>
+                {(item.preco_atual ?? item.preco) ? (
+                  <span className="offer-preco">{formatarPreco(item.preco_atual ?? item.preco)}</span>
+                ) : '—'}
+              </td>
               <td>{item.site}</td>
               <td title={item.localizacao || ''}>{truncar(item.localizacao, LIMITE_LOCALIZACAO)}</td>
               <td>{formatarData(item.primeira_vez ?? item.capturada_em)}</td>
