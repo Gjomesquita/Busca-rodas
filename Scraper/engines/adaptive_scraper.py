@@ -45,6 +45,7 @@ class AdaptiveScraper:
                 self._save_debug_html(site_name, html)
 
                 results = self._organize_results(html, pattern, site_name, params['modelo'])
+                results = self._filter_price_range(results, params)
                 print(f"🎯 Ofertas encontradas: {len(results)}\n")
                 return results
             else:
@@ -54,6 +55,32 @@ class AdaptiveScraper:
         except Exception as e:
             print(f"Erro ao acessar {site_name}: {str(e)}")
             return []
+
+    def _filter_price_range(self, results: List[Dict[str, Any]], params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Recorta ofertas fora da faixa de preco do bloco de busca.
+
+        OLX aceita anuncios em destaque/patrocinados fora de pe/ps, e sites
+        de leilao devolvem lotes abaixo do preco_min — chegam na tabela como
+        out-of-range mesmo com a URL filtrada. Sem preco parseavel nao ha
+        como julgar faixa, entao o item passa (mantem o comportamento atual).
+        """
+        preco_min = params.get('preco_min')
+        preco_max = params.get('preco_max')
+        if preco_min is None and preco_max is None:
+            return results
+
+        filtradas = []
+        for info in results:
+            preco = info.get('preco')
+            if preco is None:
+                filtradas.append(info)
+                continue
+            if preco_min is not None and preco < preco_min:
+                continue
+            if preco_max is not None and preco > preco_max:
+                continue
+            filtradas.append(info)
+        return filtradas
 
     def _organize_results(self, html: str, pattern: Dict[str, Any], site_name: str, model: str) -> List[Dict[str, Any]]:
         soup = BeautifulSoup(html, 'html.parser')
