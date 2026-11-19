@@ -39,6 +39,19 @@ class PatternManager:
         for param in optional_params:
             if params.get(param):
                 query_params[param] = params[param]
+
+        # Slots opcionais referenciados pelo template: preenche so quando o
+        # padrao usa o placeholder (evita KeyError sem mudar os outros sites).
+        # OLX 2026-11: o path {marca}/{modelo} so resolve o modelo em
+        # minusculas e aceita ps=0/vazio como no-op; com q={modelo} a OLX caia
+        # em busca generica de palavra-chave e IGNORAVA preco/ano silenciosamente.
+        template_slots = (
+            pattern.get("variables_template", "") + "?" + pattern.get("query_template", "")
+        )
+        if "{modelo_path}" in template_slots:
+            query_params["modelo_path"] = str(params.get("modelo") or "").lower()
+        if "{preco_min}" in template_slots and "preco_min" not in query_params:
+            query_params["preco_min"] = 0
         
         # Constrói a query string
         variables = pattern.get("variables_template", "").format(**query_params)
