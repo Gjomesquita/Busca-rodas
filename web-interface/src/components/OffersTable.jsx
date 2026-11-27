@@ -1,16 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { listarSites, SORT_OPTIONS } from '../services/offersService';
 import {
-  listarOfertas,
-  listarSites,
-  novidadesDaVerificacao,
-  listarNovidadesNaoVistas,
-  alternarFavorito,
-  alternarExclusao,
-  contarExcluidos,
-  marcarVista,
-  marcarTodasVistas,
-  SORT_OPTIONS
-} from '../services/offersService';
+  listarOfertasDoMonitoramento,
+  novidadesDoMonitoramento,
+  favoritoNoMonitoramento,
+  exclusaoNoMonitoramento,
+  marcarVistasDoMonitoramento
+} from '../services/monitoramentosService';
 
 // Truncamento de display (titulo e localizacao chegam sujos de algumas fontes)
 const truncar = (texto, max) => {
@@ -38,18 +34,17 @@ const formatarData = (iso) => {
 const LIMPAR_DEBOUNCE = { q: '', localizacao: '', preco_min: '', preco_max: '' };
 
 /**
- * Tabela paginada da aba Ofertas (design B-007/B-011).
- * props.verificacaoId: se presente (deep-link da notificação), mostra só as
- * novidades daquela verificação e a marca como Vista (B-006).
+ * Lista de ofertas de UM Monitoramento (design B-020): a tabela da antiga aba
+ * Ofertas, com banner de novidades, filtros, sort, paginação, favorito e
+ * exclusão — tudo no escopo do dono (props.monitoramentoId).
  */
-export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosInicial }) {
+export default function OffersTable({ monitoramentoId, excluidosInicial }) {
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);        // primeira carga: tela cheia
   const [refreshing, setRefreshing] = useState(false); // recargas: mantem a tabela (e o foco) vivos
   const [error, setError] = useState(null);
   const [primeiraCarga, setPrimeiraCarga] = useState(true);
-  const [modoVerificacao, setModoVerificacao] = useState(false);
   // Opcao A: banner de novidades — carregado ANTES da marcacao de Vista (B-011)
   // para que "abrir a aba consuma o que ele ia mostrar" nao aconteca
   const [novidadesBanner, setNovidadesBanner] = useState(null); // {total, items} | null
@@ -101,7 +96,8 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
   }, [filtros.q, filtros.localizacao, filtros.preco_min, filtros.preco_max]);
 
   const carregarContagemExcluidos = () => {
-    contarExcluidos()
+    // Escopo do dono (B-021): conta so as exclusoes deste Monitoramento
+    listarOfertasDoMonitoramento(monitoramentoId, { excluido: true, size: 1 })
       .then((d) => setContagemExcluidos(d.total || 0))
       .catch((e) => console.warn('Falha ao contar excluídos:', e));
   };
@@ -114,43 +110,34 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
     }
     setError(null);
     try {
-      if (verificacaoId) {
-        // Deep-link: novidades da verificação + marca como Vista (B-006)
-        const data = await novidadesDaVerificacao(verificacaoId);
-        setItems(data.novidades || []);
-        setMeta({ total: (data.novidades || []).length, page: 1, pages: 1 });
-        setModoVerificacao(true);
-        marcarVista(verificacaoId);
-      } else {
-        // Opcao A: na PRIMEIRA carga (antes de marcar Vista), pega as novidades
-        // nao vistas para o banner — depois a marcacao (B-011) pode consumir
-        if (primeiraCarga) {
-          try {
-            const nov = await listarNovidadesNaoVistas(1, 5);
-            setNovidadesBanner({ total: nov.total, items: nov.items || [] });
-          } catch (e) {
-            console.warn('Falha ao carregar novidades para o banner:', e);
-            setNovidadesBanner(null);
-          }
+      // Opcao A: na PRIMEIRA carga (antes de marcar Vista), pega as novidades
+      // nao vistas do Monitoramento para o banner — depois a marcacao (B-011)
+      // pode consumir. O deep-link do push (B-018) chega aqui tambem.
+      if (primeiraCarga) {
+        try {
+          const nov = await novidadesDoMonitoramento(monitoramentoId, 1, 5);
+          setNovidadesBanner({ total: nov.total, items: nov.items || [] });
+        } catch (e) {
+          console.warn('Falha ao carregar novidades para o banner:', e);
+          setNovidadesBanner(null);
         }
-        const data = await listarOfertas({
-          page,
-          size: 50,
-          sort: filtros.sort,
-          dir: filtros.dir,
-          favorito: filtros.favorito === '' ? undefined : filtros.favorito === 'true',
-          site: filtros.site || undefined,
-          preco_min: debounced.preco_min === '' ? undefined : debounced.preco_min,
-          preco_max: debounced.preco_max === '' ? undefined : debounced.preco_max,
-          localizacao: debounced.localizacao || undefined,
-          q: debounced.q || undefined,
-          excluido: filtros.excluido ? true : undefined
-        });
-        setItems(data.items || []);
-        setMeta({ total: data.total, page: data.page, pages: data.pages });
-        setModoVerificacao(false);
-        carregarContagemExcluidos();
       }
+      const data = await listarOfertasDoMonitoramento(monitoramentoId, {
+        page,
+        size: 50,
+        sort: filtros.sort,
+        dir: filtros.dir,
+        favorito: filtros.favorito === '' ? undefined : filtros.favorito === 'true',
+        site: filtros.site || undefined,
+        preco_min: debounced.preco_min === '' ? undefined : debounced.preco_min,
+        preco_max: debounced.preco_max === '' ? undefined : debounced.preco_max,
+        localizacao: debounced.localizacao || undefined,
+        q: debounced.q || undefined,
+        excluido: filtros.excluido ? true : undefined
+      });
+      setItems(data.items || []);
+      setMeta({ total: data.total, page: data.page, pages: data.pages });
+      carregarContagemExcluidos();
     } catch (e) {
       setError(e.message);
       setItems([]);
@@ -164,17 +151,17 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
   useEffect(() => {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [verificacaoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, filtros.excluido, debounced]);
+  }, [monitoramentoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, filtros.excluido, debounced]);
 
-  // B-011: acessar a aba (sem deep-link) marca tudo como Vista — dispara
-  // quando a primeira carga termina (loading false). Recargas usam refreshing,
-  // entao este efeito NAO re-dispara a cada filtro/tecla.
+  // B-011 no escopo: abrir a lista do Monitoramento marca as novidades dele como
+  // Vistas — dispara quando a primeira carga termina (loading false). Recargas
+  // usam refreshing, entao este efeito NAO re-dispara a cada filtro/tecla.
   useEffect(() => {
-    if (!verificacaoId && !loading) {
-      marcarTodasVistas();
+    if (!loading) {
+      marcarVistasDoMonitoramento(monitoramentoId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [verificacaoId, loading]);
+  }, [monitoramentoId, loading]);
 
   // Deep-link do push de reaparicao (QA #1): abre direto no modo Excluidos
   useEffect(() => {
@@ -186,7 +173,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
 
   const toggleFavorito = async (item) => {
     try {
-      await alternarFavorito(item.id, !item.favorito);
+      await favoritoNoMonitoramento(monitoramentoId, item.id, !item.favorito);
       setItems(prev => prev.map(it =>
         it.id === item.id ? { ...it, favorito: !item.favorito } : it
       ));
@@ -202,7 +189,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
     setMeta(prev => ({ ...prev, total: Math.max(0, prev.total - 1) }));
     setContagemExcluidos(c => c + 1);
     try {
-      await alternarExclusao(item.id, true);
+      await exclusaoNoMonitoramento(monitoramentoId, item.id, true);
     } catch (e) {
       console.error('Falha ao excluir anúncio:', e);
       carregar(); // rollback: traz o item de volta com o estado real
@@ -215,7 +202,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
     setMeta(prev => ({ ...prev, total: Math.max(0, prev.total - 1) }));
     setContagemExcluidos(c => Math.max(0, c - 1));
     try {
-      await alternarExclusao(item.id, false);
+      await exclusaoNoMonitoramento(monitoramentoId, item.id, false);
     } catch (e) {
       console.error('Falha ao restaurar anúncio:', e);
       carregar();
@@ -270,7 +257,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
     >
       {error && <div className="offers-error">Erro: {error}</div>}
 
-      {contagemExcluidos > 0 && !filtros.excluido && !modoVerificacao && (
+      {contagemExcluidos > 0 && !filtros.excluido && (
         <div className="offers-banner offers-banner-excluidos">
           <span>🗑 {contagemExcluidos} anúncio(s) excluído(s) por você</span>
           <button
@@ -283,7 +270,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
         </div>
       )}
 
-      {novidadesBanner && novidadesBanner.total > 0 && !modoVerificacao && (
+      {novidadesBanner && novidadesBanner.total > 0 && (
         <div className="offers-banner offers-banner-novidades">
           <span>
             🆕 {novidadesBanner.total} novidade(s) desde sua última visita
@@ -308,18 +295,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
           </button>
         </div>
       )}
-      {modoVerificacao && (
-        <div className="offers-banner">
-          <span>
-            🆕 Novidades da verificação #{verificacaoId} ({items.length})
-          </span>
-          <button className="offers-clear-filter" onClick={onLimparFiltro}>
-            ✕ Limpar filtro
-          </button>
-        </div>
-      )}
-
-      {!modoVerificacao && (
+      {(
         <div className="offers-filters">
           <input
             type="search"
@@ -413,9 +389,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
       )}
 
       <div className="offers-info">
-        {modoVerificacao
-          ? `${items.length} novidade(s)`
-          : `${meta.total} anúncio(s) • página ${meta.page}/${meta.pages}`}
+        {`${meta.total} anúncio(s) • página ${meta.page}/${meta.pages}`}
       </div>
 
       <table className="offers-table">
@@ -515,7 +489,7 @@ export default function OffersTable({ verificacaoId, onLimparFiltro, excluidosIn
         </tbody>
       </table>
 
-      {!modoVerificacao && meta.pages > 1 && (
+      {meta.pages > 1 && (
         <div className="offers-pagination">
           <button disabled={meta.page <= 1} onClick={() => setPage(p => p - 1)}>
             ‹ Anterior

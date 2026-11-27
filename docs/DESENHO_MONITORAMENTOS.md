@@ -144,6 +144,15 @@ POST   /scrape                              — B-025 Busca Avulsa (SEM gravar; 
 
 ## 7. Fases (cada uma mergeável)
 
+**Progresso (2026-11-27)**: Fases 1–3 ✅ (backend: schema, scheduler, API), Fase 4 ✅
+implementada (4a painel + 4b visão interna; smoke visual feito), **Fase 5 pendente**
+(validação ponta a ponta B-016..B-027 + teste manual do push no navegador real).
+Notas de implementação: o schema nasceu como **v4** (não v3 — v3 já era usado pelo
+módulo de exclusão); o deep-link do push ficou como query-string
+`/?tab=monitoramentos&monitoramento={id}[&excluidos=1]` (não há router no frontend);
+a aba "Configurações" e o cron global saíram (parâmetros e frequência vivem no
+Monitoramento).
+
 1. **Schema v3 + store**: `monitoramento`, `monitoramento_parametro`, `marca_anuncio`,
    `verificacao.monitoramento_id`; migração/zerado + seed; testes pytest. *Risco: Médio
    (reescreve marcações; mitigado por teste de escopo duplo).*

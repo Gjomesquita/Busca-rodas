@@ -1,85 +1,41 @@
-import React, { useState, useMemo } from 'react';
-import FilterBar from './components/FilterBar';
-import ResultsGrid from './components/ResultsGrid';
-import ParametersForm from './components/ParametersForm';
+import React, { useState, useEffect } from 'react';
+import BuscaAvulsa from './components/BuscaAvulsa';
+import MonitoramentosPanel from './components/MonitoramentosPanel';
 import NotificationSettings from './components/NotificationSettings';
-import OffersTable from './components/OffersTable';
-import { filterAndSortResults } from './utils/formatters';
 import './App.css';
 
-const API_BASE = import.meta.env.VITE_SCRAPER_API || 'http://localhost:8000';
-
 function App() {
-  const [loading, setLoading] = useState(false);
-  const [results, setResults] = useState([]);
+  // Abas (desenho de monitoramentos §6): Buscar (Busca Avulsa) e Monitoramentos
   const [activeTab, setActiveTab] = useState('search');
-  const [verificacaoDeepLink, setVerificacaoDeepLink] = useState(null);
+  const [monitoramentoId, setMonitoramentoId] = useState(null);
   const [excluidosDeepLink, setExcluidosDeepLink] = useState(false);
-  const [filters, setFilters] = useState({
-    search: '',
-    site: '',
-    location: '',
-    minPrice: '',
-    maxPrice: '',
-    sortBy: 'preco',
-    sortOrder: 'asc'
-  });
 
-  const searchOffers = async () => {
-    setLoading(true);
-    setResults([]);
-    try {
-      await fetch(`${API_BASE}/scrape`, { method: 'POST' });
-
-      await loadAndSetResults();
-    } catch (error) {
-      console.error('Erro ao carregar resultados:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadAndSetResults = async () => {
-    try {
-      const response = await fetch(`${API_BASE}/results`);
-      if (response.ok) {
-        const data = await response.json();
-        setResults(Array.isArray(data) ? data : []);
-      }
-    } catch (error) {
-      console.error('Erro ao carregar resultados iniciais:', error);
-    }
-  };
-
-  React.useEffect(() => {
-    loadAndSetResults();
-
-    // Deep-link da notificacao (B-006): /?tab=ofertas&verificacao=X
+  useEffect(() => {
+    // Deep-link do push (B-018): /?tab=monitoramentos&monitoramento=ID[&excluidos=1]
+    // Push antigo (?tab=ofertas...) cai no painel, pois a aba Ofertas global saiu.
     const params = new URLSearchParams(window.location.search);
-    const verificacao = params.get('verificacao');
-    const excluidos = params.get('excluidos');
-    if (params.get('tab') === 'ofertas' && verificacao) {
-      setActiveTab('ofertas');
-      setVerificacaoDeepLink(Number(verificacao));
-    } else if (params.get('tab') === 'ofertas' && excluidos) {
-      // Push de reaparicao (B-014/QA#1): abre o modo Excluidos
-      setActiveTab('ofertas');
-      setExcluidosDeepLink(true);
+    const tab = params.get('tab');
+    if (tab === 'monitoramentos' || tab === 'ofertas') {
+      setActiveTab('monitoramentos');
+      const id = Number(params.get('monitoramento'));
+      if (Number.isInteger(id) && id > 0) {
+        setMonitoramentoId(id);
+        setExcluidosDeepLink(Boolean(params.get('excluidos')));
+      }
     }
   }, []);
 
-  const filteredResults = useMemo(() => {
-    return filterAndSortResults(results, filters);
-  }, [results, filters]);
+  const selecionarMonitoramento = (id) => {
+    setMonitoramentoId(id);
+    setExcluidosDeepLink(false);
+    // Mantem a URL coerente (e limpa o deep-link ao voltar ao painel)
+    const url = id ? `?tab=monitoramentos&monitoramento=${id}` : window.location.pathname;
+    window.history.replaceState({}, '', url);
+  };
 
-  const websiteOptions = Array.from(
-    new Set(results.map(result => result.site).filter(Boolean))
-  );
-  const filterOptions = {
-    websiteOptions: new Map([
-      ["", "Todos os sites"],
-      ...websiteOptions.map(site => [site, site])
-    ])
+  const irParaAba = (aba) => {
+    setActiveTab(aba);
+    if (aba === 'monitoramentos') selecionarMonitoramento(null);
   };
 
   return (
@@ -87,83 +43,36 @@ function App() {
       <header className="app-header">
         <h1>🔍 Busca de Veículos</h1>
         <div className="header-tabs">
-          <button 
+          <button
             className={`tab-button ${activeTab === 'search' ? 'active' : ''}`}
-            onClick={() => setActiveTab('search')}
+            onClick={() => irParaAba('search')}
           >
             🔍 Buscar
           </button>
-          <button 
-            className={`tab-button ${activeTab === 'settings' ? 'active' : ''}`}
-            onClick={() => setActiveTab('settings')}
+          <button
+            className={`tab-button ${activeTab === 'monitoramentos' ? 'active' : ''}`}
+            onClick={() => irParaAba('monitoramentos')}
           >
-            ⚙️ Configurações
+            📡 Monitoramentos
           </button>
-          <button 
+          <button
             className={`tab-button ${activeTab === 'notifications' ? 'active' : ''}`}
-            onClick={() => setActiveTab('notifications')}
+            onClick={() => irParaAba('notifications')}
           >
             🔔 Notificações
           </button>
-          <button 
-            className={`tab-button ${activeTab === 'ofertas' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('ofertas'); setVerificacaoDeepLink(null); setExcluidosDeepLink(false); }}
-          >
-            📋 Ofertas
-          </button>
         </div>
-        {activeTab === 'search' && (
-          loading ? (
-            <span className="loading-spinner">Carregando...</span>
-          ) : (
-            <button
-              onClick={searchOffers}
-              className="load-button"
-              disabled={loading}
-            >
-              🗘 Buscar Agora
-            </button>
-          )
-        )}
       </header>
 
       <main className="app-main">
-        {activeTab === 'search' && (
-          <>
-            <section>
-              <ParametersForm onSaved={() => { /* Parameters saved */ }} />
-            </section>
+        {activeTab === 'search' && <BuscaAvulsa />}
 
-            <FilterBar filterOptions={filterOptions} filters={filters} onFilterChange={setFilters} />
-            
-            <div className="results-info">
-              <p>
-                {filteredResults.length} resultado(s) encontrado(s) • 
-                Ordenado por: {filters.sortBy} {filters.sortOrder === 'asc' ? '↑' : '↓'}
-              </p>
-            </div>
-            
-            <ResultsGrid results={filteredResults} loading={loading} />
-          </>
-        )}
-
-        {activeTab === 'ofertas' && (
-          <section>
-            <OffersTable
-              verificacaoId={verificacaoDeepLink}
-              excluidosInicial={excluidosDeepLink}
-              onLimparFiltro={() => {
-                setVerificacaoDeepLink(null);
-                window.history.replaceState({}, '', window.location.pathname);
-              }}
-            />
-          </section>
-        )}
-
-        {activeTab === 'settings' && (
-          <section>
-            <ParametersForm onSaved={() => { /* Parameters saved */ }} />
-          </section>
+        {activeTab === 'monitoramentos' && (
+          <MonitoramentosPanel
+            selecionadoId={monitoramentoId}
+            onSelecionar={selecionarMonitoramento}
+            excluidosInicial={excluidosDeepLink}
+          />
         )}
 
         {activeTab === 'notifications' && (
