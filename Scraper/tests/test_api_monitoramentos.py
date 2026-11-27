@@ -407,3 +407,21 @@ def test_scrape_concorrencia_409(cliente, monkeypatch):
     r = c.post('/scrape', json={'parametros': [_param('Sprinter')],
                                 'fontes': ['olx']})
     assert r.status_code == 409
+
+
+def test_push_deep_link_aponta_para_lista_do_monitoramento():
+    """B-018 (Fase 4): url do push abre a lista do Monitoramento dono."""
+    from notification_service import NotificationService
+
+    svc = NotificationService.__new__(NotificationService)
+    enviados = []
+    svc.send_notification = lambda titulo, corpo, data: enviados.append((titulo, data))
+    oferta = [{'titulo': 'Sprinter', 'preco': 50000.0}]
+
+    svc.send_new_offers_notification(oferta, verificacao_id=7,
+                                     titulo_monitoramento='Vans', monitoramento_id=3)
+    svc.send_new_offers_notification(oferta, verificacao_id=8, tipo='reaparecido',
+                                     titulo_monitoramento='Vans', monitoramento_id=3)
+
+    assert enviados[0][1]['url'] == '/?tab=monitoramentos&monitoramento=3'
+    assert enviados[1][1]['url'] == '/?tab=monitoramentos&monitoramento=3&excluidos=1'

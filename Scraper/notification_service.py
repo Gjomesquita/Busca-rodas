@@ -148,7 +148,16 @@ class NotificationService:
             "count": count,
             "offers": new_offers[:5]  # Include first 5 offers in data
         }
-        if tipo == 'reaparecido':
+        if monitoramento_id is not None:
+            # B-018 (Fase 4): deep-link abre a lista do PROPRIO Monitoramento.
+            # Reaparecido abre direto no modo Excluidos dele (QA #1) — unico
+            # lugar onde o anuncio que voltou fica visivel.
+            data["url"] = f"/?tab=monitoramentos&monitoramento={monitoramento_id}"
+            if tipo == 'reaparecido':
+                data["url"] += "&excluidos=1"
+            if verificacao_id is not None:
+                data["verificacao_id"] = verificacao_id
+        elif tipo == 'reaparecido':
             # QA #1: deep-link abre o modo Excluidos (unico lugar onde o
             # reaparecido fica visivel — listar_anuncios(excluido=True))
             data["url"] = "/?tab=ofertas&excluidos=1"
@@ -157,8 +166,7 @@ class NotificationService:
             data["verificacao_id"] = verificacao_id
             data["url"] = f"/?tab=ofertas&verificacao={verificacao_id}"
         if monitoramento_id is not None:
-            # B-018: payload identifica o Monitoramento dono (deep-link da
-            # lista propria chega com a API da Fase 3)
+            # B-018: payload identifica o Monitoramento dono
             data["monitoramento_id"] = monitoramento_id
             if titulo_monitoramento:
                 data["monitoramento_titulo"] = titulo_monitoramento
