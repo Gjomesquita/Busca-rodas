@@ -602,36 +602,69 @@ class OfferStore:
             finally:
                 conn.close()
 
-    def marcar_todas_vistas(self) -> int:
-        """B-011: marca todas as nao-vistas de uma vez; retorna quantas."""
+    def marcar_todas_vistas(self, monitoramento_id: Optional[int] = None) -> int:
+        """B-011: marca todas as nao-vistas de uma vez; retorna quantas.
+
+        Com monitoramento_id, marca so as verificacoes DAQUELE monitoramento
+        (B-011 no escopo do dono) e valida a existencia dele (LookupError).
+        """
         with _lock:
             conn = db.connect(self.db_path)
             try:
-                agora = _now_iso()
+                if monitoramento_id is not None:
+                    if conn.execute('SELECT 1 FROM monitoramento WHERE id = ?',
+                                    (monitoramento_id,)).fetchone() is None:
+                        raise LookupError(
+                            f'monitoramento {monitoramento_id} nao existe')
+                    condicao_escopo = ' AND monitoramento_id = ?'
+                    valores: List[Any] = [_now_iso(), monitoramento_id]
+                else:
+                    condicao_escopo = ''
+                    valores = [_now_iso()]
                 cur = conn.execute(
                     'UPDATE verificacao SET vista = 1, vista_em = ?'
                     ' WHERE vista = 0 AND EXISTS ('
                     '   SELECT 1 FROM oferta o'
-                    '   WHERE o.verificacao_id = verificacao.id AND o.descobridora = 1)',
-                    (agora,)
+                    '   WHERE o.verificacao_id = verificacao.id AND o.descobridora = 1)'
+                    + condicao_escopo,
+                    valores
                 )
                 conn.commit()
                 return cur.rowcount
             finally:
                 conn.close()
 
-    def novidades_nao_vistas(self, page: int = 1, size: int = 50) -> Dict[str, Any]:
-        """B-010: ofertas descobridora=1 de verificacoes vista=0, agregadas."""
+    def novidades_nao_vistas(self, page: int = 1, size: int = 50,
+                             monitoramento_id: Optional[int] = None) -> Dict[str, Any]:
+        """B-010: ofertas descobridora=1 de verificacoes vista=0, agregadas.
+
+        Com monitoramento_id, o banner fica no escopo do dono (B-020) —
+        so contam novidades de verificacoes DAQUELE monitoramento.
+        Monitoramento inexistente -> LookupError (api.py converte em 404).
+        """
         page = max(1, int(page))
         size = min(max(1, int(size)), 200)
         conn = db.connect(self.db_path)
         try:
+            if monitoramento_id is not None:
+                if conn.execute('SELECT 1 FROM monitoramento WHERE id = ?',
+                                (monitoramento_id,)).fetchone() is None:
+                    raise LookupError(
+                        f'monitoramento {monitoramento_id} nao existe')
+                escopo = ' AND v.monitoramento_id = ?'
+                params_escopo: List[Any] = [monitoramento_id]
+            else:
+                escopo = ''
+                params_escopo = []
+
             total = conn.execute(
                 """
                 SELECT COUNT(*) AS n FROM oferta of
                 JOIN verificacao v ON v.id = of.verificacao_id
                 WHERE of.descobridora = 1 AND v.vista = 0
                 """
+                + escopo,
+                params_escopo
             ).fetchone()['n']
 
             rows = conn.execute(
@@ -643,10 +676,13 @@ class OfferStore:
                 JOIN verificacao v ON v.id = of.verificacao_id
                 JOIN anuncio a ON a.id = of.anuncio_id
                 WHERE of.descobridora = 1 AND v.vista = 0
+                """
+                + escopo +
+                """
                 ORDER BY of.capturada_em DESC
                 LIMIT ? OFFSET ?
                 """,
-                (size, (page - 1) * size)
+                params_escopo + [size, (page - 1) * size]
             ).fetchall()
             items = []
             for r in rows:
@@ -975,6 +1011,38 @@ class OfferStore:
                 conn.commit()
             finally:
                 conn.close()
+
+    def resumo_monitoramentos(self) -> Dict[int, Dict[str, int]]:
+        """B-024: contagens do painel por monitoramento.
+
+        n_ofertas   = anuncios na projecao do monitoramento (mesma semantica
+                      do EXISTS de listar_anuncios(monitoramento_id=...));
+        n_novidades = badge: ofertas descobridora=1 em verificacoes vista=0
+                      do dono.
+        """
+        conn = db.connect(self.db_path)
+        try:
+            rows = conn.execute(
+                """
+                SELECT m.id,
+                  (SELECT COUNT(*) FROM anuncio a WHERE EXISTS (
+                     SELECT 1 FROM oferta o
+                     JOIN verificacao v ON v.id = o.verificacao_id
+                     WHERE o.anuncio_id = a.id AND v.monitoramento_id = m.id
+                  )) AS n_ofertas,
+                  (SELECT COUNT(*) FROM oferta o
+                   JOIN verificacao v ON v.id = o.verificacao_id
+                   WHERE v.monitoramento_id = m.id
+                     AND o.descobridora = 1 AND v.vista = 0
+                  ) AS n_novidades
+                FROM monitoramento m
+                """
+            ).fetchall()
+            return {r['id']: {'n_ofertas': r['n_ofertas'],
+                              'n_novidades': r['n_novidades']}
+                    for r in rows}
+        finally:
+            conn.close()
 
     def listar_parametros(self, monitoramento_id: int) -> List[Dict[str, Any]]:
         conn = db.connect(self.db_path)
