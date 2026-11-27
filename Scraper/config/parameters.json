@@ -16,23 +16,5 @@
     "preco_min": 10000,
     "preco_max": 80000,
     "localizacao": "São Paulo"
-  },
-  {
-    "marca": "fiat",
-    "modelo": "Ducato",
-    "ano_min": 2008,
-    "ano_max": 2015,
-    "preco_min": 10000,
-    "preco_max": 80000,
-    "localizacao": "São Paulo"
-  },
-  {
-    "marca": "renault",
-    "modelo": "master",
-    "ano_min": 2008,
-    "ano_max": 2015,
-    "preco_min": 10000,
-    "preco_max": 80000,
-    "localizacao": ""
   }
 ]
