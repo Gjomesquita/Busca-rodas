@@ -1,8 +1,6 @@
 from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.triggers.cron import CronTrigger
 import asyncio
 import os
 import json
@@ -13,6 +11,7 @@ from main import main as run_scrape
 from notification_service import NotificationService
 from difference_detector import DifferenceDetector
 from offer_store import OfferStore
+from scheduler import get_monitoramento_scheduler
 
 app = FastAPI(title="Vehicle Scraper API")
 
@@ -28,13 +27,13 @@ app.add_middleware(
 BASE_DIR = os.path.dirname(__file__)
 RESULTS_PATH = os.path.join(BASE_DIR, 'results', 'resultados.json')
 PARAMETERS_PATH = os.path.join(BASE_DIR, 'config', 'parameters.json')
-CRON_CONFIG_PATH = os.path.join(BASE_DIR, 'cron_config.json')
-
 # Initialize services
 notification_service = NotificationService()
 difference_detector = DifferenceDetector()
 offer_store = OfferStore()
-scheduler = AsyncIOScheduler()
+# Scheduler multi-monitoramento (Fase 2): 1 job por Monitoramento Ativo,
+# fonte da verdade = tabela monitoramento (aposenta cron_config.json).
+monitoramento_scheduler = get_monitoramento_scheduler()
 
 # Global state
 is_scraping = False
@@ -331,91 +330,20 @@ async def marcar_todas_vistas():
 		raise HTTPException(status_code=500, detail=str(error))
 
 
-# Cron scheduling endpoints
-def _load_cron_config() -> Dict[str, Any]:
-	"""Load persisted cron configuration (survives container restarts)"""
-	try:
-		if os.path.exists(CRON_CONFIG_PATH):
-			with open(CRON_CONFIG_PATH, 'r', encoding='utf-8') as f:
-				return json.load(f)
-	except Exception as error:
-		print(f"Error loading cron config: {error}")
-	return {}
-
-
-def _save_cron_config(cron_expression: str) -> None:
-	"""Persist cron configuration to disk"""
-	try:
-		with open(CRON_CONFIG_PATH, 'w', encoding='utf-8') as f:
-			json.dump({"enabled": True, "cron": cron_expression}, f, ensure_ascii=False, indent=2)
-	except Exception as error:
-		print(f"Error saving cron config: {error}")
-
-
-def _start_scheduler(cron_expression: str) -> None:
-	"""(Re)configure the scheduler with the given cron expression and start it"""
-	if scheduler.running:
-		scheduler.shutdown()
-
-	scheduler.configure(timezone='America/Sao_Paulo')
-	scheduler.add_job(
-		_run_scrape_job,
-		CronTrigger.from_crontab(cron_expression),
-		kwargs={'from_cron': True},
-		id='scrape_job',
-		name='Automatic Vehicle Scraping',
-		replace_existing=True
-	)
-	scheduler.start()
-
-
-@app.post("/cron/start")
-async def start_cron_schedule(schedule: Dict[str, Any]):
-	"""Start cron scheduling for automatic scraping"""
-	try:
-		# Configure new scheduler
-		cron_expression = schedule.get('cron', '0 */2 * * *')  # Default: every 2 hours
-		_start_scheduler(cron_expression)
-
-		# Persist so the schedule is restored automatically after a restart
-		_save_cron_config(cron_expression)
-		print(f"Cron schedule started ({cron_expression}) and persisted to cron_config.json")
-
-		return {"status": "started", "schedule": cron_expression}
-	except Exception as error:
-		raise HTTPException(status_code=500, detail=str(error))
-
-
-@app.post("/cron/stop")
-async def stop_cron_schedule():
-	"""Stop cron scheduling"""
-	try:
-		if scheduler.running:
-			scheduler.shutdown()
-
-		# Remove persisted config so a restart does not re-schedule
-		if os.path.exists(CRON_CONFIG_PATH):
-			os.remove(CRON_CONFIG_PATH)
-		print("Cron schedule stopped and cron_config.json removed")
-
-		return {"status": "stopped"}
-	except Exception as error:
-		raise HTTPException(status_code=500, detail=str(error))
-
-
+# Scheduler multi-monitoramento (Fase 2 — aposenta /cron/start e
+# /cron/stop do cron global: a frequencia vive no Monitoramento).
 @app.get("/cron/status")
 async def get_cron_status():
-	"""Get cron scheduling status"""
-	jobs = []
-	if scheduler.running:
-		jobs = [{"id": job.id, "name": job.name, "next_run": str(job.next_run_time)} for job in scheduler.get_jobs()]
-
+	"""Visao do scheduler multi-monitoramento (jobs por Monitoramento)."""
+	jobs = [{"id": job.id, "name": job.name, "next_run": str(job.next_run_time)}
+		for job in monitoramento_scheduler.jobs()]
 	return {
-		"running": scheduler.running,
+		"running": monitoramento_scheduler.rodando,
 		"jobs": jobs,
 		"is_scraping": is_scraping,
 		"last_scrape": last_scrape_time.isoformat() if last_scrape_time else None
 	}
+
 
 
 # Statistics endpoints
@@ -472,15 +400,12 @@ async def startup_event():
 	print("Difference detector initialized")
 	print("Scheduler initialized")
 
-	# Restore persisted cron schedule after a container restart
-	cron_config = _load_cron_config()
-	if cron_config.get('enabled'):
-		try:
-			cron_expression = cron_config.get('cron', '0 */2 * * *')
-			_start_scheduler(cron_expression)
-			print(f"Cron schedule restored from cron_config.json ({cron_expression})")
-		except Exception as error:
-			print(f"Failed to restore cron schedule: {error}")
+		# Restore: jobs por Monitoramento a partir do banco (Fase 2)
+	try:
+		monitoramento_scheduler.start()
+		monitoramento_scheduler.restaurar()
+	except Exception as error:
+		print(f"Falha ao restaurar jobs de monitoramentos: {error}")
 
 
 # Shutdown event
@@ -488,6 +413,5 @@ async def startup_event():
 async def shutdown_event():
 	"""Cleanup on shutdown"""
 	print("Shutting down Vehicle Scraper API...")
-	if scheduler.running:
-		scheduler.shutdown()
+	monitoramento_scheduler.shutdown()
 	print("Scheduler stopped")

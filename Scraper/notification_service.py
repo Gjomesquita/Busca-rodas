@@ -106,7 +106,9 @@ class NotificationService:
         return summary
     
     def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None,
-                                     tipo: str = 'novidade'):
+                                     tipo: str = 'novidade',
+                                     titulo_monitoramento: Optional[str] = None,
+                                     monitoramento_id: Optional[int] = None):
         """Send notification about new vehicle offers.
 
         verificacao_id vai no payload para o deep-link da aba Ofertas
@@ -123,6 +125,9 @@ class NotificationService:
         count = len(new_offers)
         if tipo == 'reaparecido':
             title = f"🔁 {count} anúncio(s) excluído(s) voltou(aram)!"
+        elif titulo_monitoramento:
+            # B-018: push daquele Monitoramento — copy com o titulo dele
+            title = f"🚗 {count} novidade(s) em '{titulo_monitoramento}'!"
         else:
             title = f"🚗 {count} nova(s) oferta(s) encontrada(s)!"
         
@@ -151,6 +156,12 @@ class NotificationService:
             # Deep-link: front abre a aba Ofertas filtrada e marca como Vista
             data["verificacao_id"] = verificacao_id
             data["url"] = f"/?tab=ofertas&verificacao={verificacao_id}"
+        if monitoramento_id is not None:
+            # B-018: payload identifica o Monitoramento dono (deep-link da
+            # lista propria chega com a API da Fase 3)
+            data["monitoramento_id"] = monitoramento_id
+            if titulo_monitoramento:
+                data["monitoramento_titulo"] = titulo_monitoramento
         
         self.send_notification(title, body, data)
 

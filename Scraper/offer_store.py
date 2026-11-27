@@ -949,6 +949,33 @@ class OfferStore:
             finally:
                 conn.close()
 
+    def registrar_execucao(self, monitoramento_id: int, ok: bool,
+                           mensagem: Optional[str] = None) -> None:
+        """B-026: registra o desfecho de uma execucao agendada (Fase 2).
+
+        ok=True  -> ultima_execucao = agora (ultima_falha preservada: o
+                    painel ve a recuperacao comparando os dois timestamps).
+        ok=False -> ultima_falha = "<timestamp> — <mensagem>" (sem push — Q13).
+        """
+        with _lock:
+            conn = db.connect(self.db_path)
+            try:
+                if conn.execute('SELECT 1 FROM monitoramento WHERE id = ?',
+                                (monitoramento_id,)).fetchone() is None:
+                    raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+                if ok:
+                    conn.execute(
+                        'UPDATE monitoramento SET ultima_execucao = ? WHERE id = ?',
+                        (_now_iso(), monitoramento_id))
+                else:
+                    conn.execute(
+                        'UPDATE monitoramento SET ultima_falha = ? WHERE id = ?',
+                        (f'{_now_iso()} — {(mensagem or "erro desconhecido")[:400]}',
+                         monitoramento_id))
+                conn.commit()
+            finally:
+                conn.close()
+
     def listar_parametros(self, monitoramento_id: int) -> List[Dict[str, Any]]:
         conn = db.connect(self.db_path)
         try:
