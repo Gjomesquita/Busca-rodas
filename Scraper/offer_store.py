@@ -1,10 +1,11 @@
 """Persistencia do historico de ofertas em SQLite.
 
-Design: docs/DESENHO_ABA_OFERTAS.md (secoes 2, 3 e 5).
+Design: docs/DESENHO_ABA_OFERTAS.md (secoes 2, 3 e 5) e
+docs/DESENHO_MONITORAMENTOS.md (Fase 1 — schema v4 e store).
 Glossario: docs/CONTEXT.md — Anuncio (identidade estavel = link), Oferta
 (fotografia temporal), Verificacao (execucao do scraper), Novidade
 (descobridora=1), Vista (estado de leitura do usuario), Favorito (sobre o
-Anuncio).
+Anuncio), Monitoramento (pacote de parametros com lista propria).
 
 Somente stdlib — NAO importar fastapi/apscheduler/pywebpush aqui.
 Thread-safety: um lock global protege escritas (cron + FastAPI no mesmo
@@ -59,26 +60,33 @@ class OfferStore:
     # B-001 / B-002 — registrar verificacao
     # ------------------------------------------------------------------
 
-    def registrar_verificacao(self, ofertas: List[Dict[str, Any]], origem: str = 'manual') -> Dict[str, Any]:
+    def registrar_verificacao(self, ofertas: List[Dict[str, Any]], origem: str = 'manual',
+                              monitoramento_id: Optional[int] = None) -> Dict[str, Any]:
         """Grava 1 verificacao e suas ofertas; retorna resumo da execucao.
 
         Regras:
         - identidade do anuncio = link normalizado (mudanca de preco NAO cria
           novo anuncio — glossario Anuncio/Oferta)
-        - descobridora=1 apenas na oferta de um anuncio nunca antes visto
+        - descobridora=1 na primeira oferta de um anuncio ainda nao visto
+          NESTE monitoramento (Q8a: mesmo link e novidade em M1 e M2)
         - primeira_execucao=True popula a base e nao gera novidades
         - falha de DB nao derruba o chamador: excecoes propagam para quem
           decide (api.py loga e segue)
+        - B-019: toda verificacao pertence a um Monitoramento. Com
+          monitoramento_id=None resolve o unico monitoramento existente
+          (ponte da transicao, antes do scheduler multi-monitoramento da
+          Fase 2); com varios monitoramentos, o id passa a ser obrigatorio.
         """
         agora = _now_iso()
         with _lock:
             conn = db.connect(self.db_path)
             try:
+                monitoramento_id = self._resolver_monitoramento(conn, monitoramento_id)
                 primeira_execucao = self._e_primeira_execucao(conn)
                 cur = conn.execute(
-                    'INSERT INTO verificacao (iniciada_em, origem, total_ofertas)'
-                    ' VALUES (?, ?, ?)',
-                    (agora, origem, len(ofertas))
+                    'INSERT INTO verificacao (iniciada_em, origem, total_ofertas, monitoramento_id)'
+                    ' VALUES (?, ?, ?, ?)',
+                    (agora, origem, len(ofertas), monitoramento_id)
                 )
                 verificacao_id = cur.lastrowid
 
@@ -86,7 +94,7 @@ class OfferStore:
                 reaparecidos: List[Dict[str, Any]] = []
                 for oferta in ofertas:
                     novidade, reaparecido = self._gravar_oferta(
-                        conn, verificacao_id, oferta, agora, primeira_execucao
+                        conn, verificacao_id, monitoramento_id, oferta, agora, primeira_execucao
                     )
                     if novidade is not None:
                         novidades.append(novidade)
@@ -107,13 +115,40 @@ class OfferStore:
         row = conn.execute('SELECT COUNT(*) AS n FROM verificacao').fetchone()
         return row['n'] == 0
 
-    def _gravar_oferta(self, conn, verificacao_id: int, oferta: Dict[str, Any],
-                       agora: str, primeira_execucao: bool):
+    def _resolver_monitoramento(self, conn, monitoramento_id: Optional[int]) -> int:
+        """Resolve o dono da verificacao (B-019).
+
+        Id explicito deve existir (LookupError). Nulo: resolve o UNICO
+        monitoramento cadastrado — ponte da transicao pre-Fase 2 — e
+        rejeita ambiguidade com varios monitoramentos.
+        """
+        if monitoramento_id is not None:
+            row = conn.execute(
+                'SELECT id FROM monitoramento WHERE id = ?', (monitoramento_id,)
+            ).fetchone()
+            if row is None:
+                raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+            return monitoramento_id
+        rows = conn.execute('SELECT id FROM monitoramento ORDER BY id').fetchall()
+        if len(rows) == 1:
+            return rows[0]['id']
+        if not rows:
+            raise ValueError('monitoramento_id obrigatorio: nenhum monitoramento cadastrado')
+        raise ValueError(
+            f'monitoramento_id obrigatorio: ha {len(rows)} monitoramentos '
+            '(passar o id explicitamente)'
+        )
+
+    def _gravar_oferta(self, conn, verificacao_id: int, monitoramento_id: int,
+                       oferta: Dict[str, Any], agora: str, primeira_execucao: bool):
         """Grava a oferta; retorna (novidade|None, reaparecido|None).
 
-        B-014: anuncio excluido cujo link volta na fonte e auto-desexcluido
-        (exclusao e estado mutavel — glossario "Exclusao") e reportado como
-        reaparecido para disparo de notificacao.
+        Novidade e POR MONITORAMENTO (Q8a): o link so e descobridora se
+        nenhuma verificacao DESTE monitoramento o viu antes — o mesmo
+        anuncio pode ser novidade em M1 e M2.
+        B-014/B-021: anuncio excluido cujo link volta na fonte e
+        auto-desexcluido — na coluna global (legado) e na marcacao escopada
+        do monitoramento da verificacao — e reportado como reaparecido.
         """
         link = normalizar_link(oferta.get('link', ''))
         if not link:
@@ -135,8 +170,8 @@ class OfferStore:
         reaparecido = None
         descobridora = 0
         if row is None:
-            # Anuncio nunca visto — descobridora=1 (exceto na 1a execucao,
-            # que so povoa a base: B-002)
+            # Anuncio nunca visto em lugar nenhum — descobridora=1 (exceto
+            # na 1a execucao do sistema, que so povoa a base: B-002)
             descobridora = 0 if primeira_execucao else 1
             cur = conn.execute(
                 'INSERT INTO anuncio (link, titulo, site, imagem, primeira_vez, ultimo_visto)'
@@ -146,6 +181,18 @@ class OfferStore:
             anuncio_id = cur.lastrowid
         else:
             anuncio_id = row['id']
+            if not primeira_execucao:
+                # Novidade por monitoramento: ja foi visto NESTE escopo?
+                ja_visto_aqui = conn.execute(
+                    'SELECT 1 FROM oferta o'
+                    ' JOIN verificacao v ON v.id = o.verificacao_id'
+                    ' WHERE o.anuncio_id = ? AND v.monitoramento_id = ?'
+                    ' LIMIT 1',
+                    (anuncio_id, monitoramento_id)
+                ).fetchone()
+                descobridora = 0 if ja_visto_aqui else 1
+
+            # B-014 — exclusao global (legado, ate a Fase 3 aposentar)
             if row['excluido']:
                 # Auto-reaparição (B-014): a fonte publicou o link de novo.
                 conn.execute(
@@ -160,6 +207,27 @@ class OfferStore:
                     'preco': preco,
                     'localizacao': oferta.get('localizacao'),
                 }
+            # B-021 — des-exclusao escopada no monitoramento da verificacao
+            marcacao = conn.execute(
+                'SELECT excluido FROM marca_anuncio'
+                ' WHERE monitoramento_id = ? AND anuncio_id = ?',
+                (monitoramento_id, anuncio_id)
+            ).fetchone()
+            if marcacao is not None and marcacao['excluido']:
+                conn.execute(
+                    'UPDATE marca_anuncio SET excluido = 0, excluido_em = NULL'
+                    ' WHERE monitoramento_id = ? AND anuncio_id = ?',
+                    (monitoramento_id, anuncio_id)
+                )
+                if reaparecido is None:
+                    reaparecido = {
+                        'anuncio_id': anuncio_id,
+                        'link': link,
+                        'titulo': titulo,
+                        'site': site,
+                        'preco': preco,
+                        'localizacao': oferta.get('localizacao'),
+                    }
             conn.execute(
                 'UPDATE anuncio SET ultimo_visto = ?, titulo = ?, imagem = COALESCE(?, imagem)'
                 ' WHERE id = ?',
@@ -180,16 +248,19 @@ class OfferStore:
             )
         )
 
+        novidade = None
         if descobridora:
-            return {
+            novidade = {
                 'anuncio_id': anuncio_id,
                 'link': link,
                 'titulo': titulo,
                 'site': site,
                 'preco': preco,
                 'localizacao': oferta.get('localizacao'),
-            }, None
-        return None, reaparecido
+            }
+        # return unificado: uma oferta pode ser novidade E reaparecido ao
+        # mesmo tempo (m2 nunca viu o anuncio que estava excluido em m2)
+        return novidade, reaparecido
 
     # ------------------------------------------------------------------
     # B-003 — listagem paginada de anuncios
@@ -226,12 +297,16 @@ class OfferStore:
                         preco_min: Optional[float] = None, preco_max: Optional[float] = None,
                         localizacao: Optional[str] = None,
                         q: Optional[str] = None,
-                        excluido: Optional[bool] = None) -> Dict[str, Any]:
+                        excluido: Optional[bool] = None,
+                        monitoramento_id: Optional[int] = None) -> Dict[str, Any]:
         """Pagina de anuncios com preco atual (oferta mais recente).
 
         Levanta ValueError em sort/direction/preco invalidos (api.py converte em 400).
         B-013: excluido=None (default) lista so ativos; excluido=True lista
         so os excluidos (modo Restaurar).
+        B-020: com monitoramento_id, a lista e a projecao das verificacoes
+        daquele monitoramento e as marcacoes escopadas (marca_anuncio)
+        passam a valer — favorito/exclusao do escopo vencem o global.
         """
         if sort not in self._SORT_FIELDS:
             raise ValueError(f"sort invalido: {sort}")
@@ -248,10 +323,22 @@ class OfferStore:
         where = []
         params: List[Any] = []
         # B-013: por padrao so ativos; excluido=True lista so os excluidos
-        where.append('a.excluido = ?')
-        params.append(1 if excluido else 0)
+        if excluido and monitoramento_id is not None:
+            # Restaurar escopado: excluido globalmente OU no escopo —
+            # mesmo sem oferta propria ainda (nao depende do EXISTS escopado)
+            where.append('(a.excluido = 1 OR ma.excluido = 1)')
+        else:
+            where.append('a.excluido = ?')
+            params.append(1 if excluido else 0)
+            if monitoramento_id is not None and not excluido:
+                # B-021: exclusao escopada esconde na lista do dono
+                where.append('(ma.excluido IS NULL OR ma.excluido = 0)')
         if favorito is not None:
-            where.append('a.favorito = ?')
+            if monitoramento_id is not None:
+                # marcacao escopada vence; sem marcacao, cai no global
+                where.append('COALESCE(ma.favorito, a.favorito) = ?')
+            else:
+                where.append('a.favorito = ?')
             params.append(1 if favorito else 0)
         if site:
             where.append('a.site = ?')
@@ -273,26 +360,50 @@ class OfferStore:
         if q:
             where.append('(a.titulo LIKE ? OR a.link LIKE ?)')
             params.extend([f'%{q}%', f'%{q}%'])
+        if monitoramento_id is not None:
+            # B-020: projecao = anuncio com oferta vinda de verificacao deste
+            # monitoramento (marca_anuncio ainda nao existe para ele)
+            where.append(
+                'EXISTS (SELECT 1 FROM oferta ome'
+                ' JOIN verificacao vme ON vme.id = ome.verificacao_id'
+                ' WHERE ome.anuncio_id = a.id AND vme.monitoramento_id = ?)'
+            )
+            params.append(monitoramento_id)
         where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
 
         order_col = self._SORT_FIELDS[sort]
         order_dir = self._DIRECTIONS[direction]
 
+        scoped_params: List[Any] = []
+        # LEFT JOIN: anuncio sem oferta nenhuma (ex.: monitoramento deletado,
+        # B-023) continua listado, com preco_atual NULL
         base_join = """
             FROM anuncio a
-            JOIN oferta of ON of.id = (
+            LEFT JOIN oferta of ON of.id = (
                 SELECT o2.id FROM oferta o2
                 WHERE o2.anuncio_id = a.id
                 ORDER BY o2.capturada_em DESC, o2.id DESC
                 LIMIT 1
             )
         """
+        if monitoramento_id is not None:
+            base_join += (
+                ' LEFT JOIN marca_anuncio ma'
+                ' ON ma.anuncio_id = a.id AND ma.monitoramento_id = ?'
+            )
+            scoped_params.append(monitoramento_id)
 
         conn = db.connect(self.db_path)
         try:
+            if monitoramento_id is not None:
+                existe = conn.execute(
+                    'SELECT 1 FROM monitoramento WHERE id = ?', (monitoramento_id,)
+                ).fetchone()
+                if existe is None:
+                    raise LookupError(f'monitoramento {monitoramento_id} nao existe')
             total = conn.execute(
                 'SELECT COUNT(*) AS n' + base_join + where_sql,
-                params
+                scoped_params + params
             ).fetchone()['n']
 
             rows = conn.execute(
@@ -306,7 +417,7 @@ class OfferStore:
                 ORDER BY {order_col} {order_dir}, a.id DESC
                 LIMIT ? OFFSET ?
                 """,
-                params + [size, (page - 1) * size]
+                scoped_params + params + [size, (page - 1) * size]
             ).fetchall()
 
             items = [self._row_to_anuncio(r) for r in rows]
@@ -350,17 +461,36 @@ class OfferStore:
     # B-004 — favorito (sobre o Anuncio)
     # ------------------------------------------------------------------
 
-    def alternar_favorito(self, anuncio_id: int, favorito: bool) -> bool:
+    def alternar_favorito(self, anuncio_id: int, favorito: bool,
+                          monitoramento_id: Optional[int] = None) -> bool:
+        """B-021: favorito com escopo por monitoramento quando escopado.
+
+        Sem monitoramento_id: coluna global (legado — aba Ofertas pre-Fase 4).
+        Com monitoramento_id: linha em marca_anuncio (upsert pela chave).
+        """
         with _lock:
             conn = db.connect(self.db_path)
             try:
-                cur = conn.execute(
-                    'UPDATE anuncio SET favorito = ?, favorito_em = ? WHERE id = ?',
-                    (1 if favorito else 0, _now_iso() if favorito else None, anuncio_id)
+                if monitoramento_id is None:
+                    cur = conn.execute(
+                        'UPDATE anuncio SET favorito = ?, favorito_em = ? WHERE id = ?',
+                        (1 if favorito else 0, _now_iso() if favorito else None, anuncio_id)
+                    )
+                    conn.commit()
+                    if cur.rowcount == 0:
+                        raise LookupError(f'anuncio {anuncio_id} nao existe')
+                    return favorito
+                self._validar_refs_escopo(conn, monitoramento_id, anuncio_id)
+                conn.execute(
+                    'INSERT INTO marca_anuncio'
+                    ' (monitoramento_id, anuncio_id, favorito, favorito_em, excluido, excluido_em)'
+                    ' VALUES (?, ?, ?, ?, 0, NULL)'
+                    ' ON CONFLICT(monitoramento_id, anuncio_id) DO UPDATE SET'
+                    ' favorito = excluded.favorito, favorito_em = excluded.favorito_em',
+                    (monitoramento_id, anuncio_id, 1 if favorito else 0,
+                     _now_iso() if favorito else None)
                 )
                 conn.commit()
-                if cur.rowcount == 0:
-                    raise LookupError(f'anuncio {anuncio_id} nao existe')
                 return favorito
             finally:
                 conn.close()
@@ -369,21 +499,37 @@ class OfferStore:
     # B-012 / B-015 — exclusao (estado do Anuncio, mutavel)
     # ------------------------------------------------------------------
 
-    def alternar_exclusao(self, anuncio_id: int, excluido: bool) -> bool:
-        """Marca/desmarca o anuncio como excluido. Idempotente.
+    def alternar_exclusao(self, anuncio_id: int, excluido: bool,
+                          monitoramento_id: Optional[int] = None) -> bool:
+        """B-021: exclusao com escopo por monitoramento quando escopada.
 
-        Invariante: nunca toca em oferta nem verificacao — so no anuncio.
+        Sem monitoramento_id: coluna global (legado). Idempotente.
+        Invariante: nunca toca em oferta nem verificacao — so na marcacao.
+        Com monitoramento_id: linha em marca_anuncio (upsert pela chave).
         """
         with _lock:
             conn = db.connect(self.db_path)
             try:
-                cur = conn.execute(
-                    'UPDATE anuncio SET excluido = ?, excluido_em = ? WHERE id = ?',
-                    (1 if excluido else 0, _now_iso() if excluido else None, anuncio_id)
+                if monitoramento_id is None:
+                    cur = conn.execute(
+                        'UPDATE anuncio SET excluido = ?, excluido_em = ? WHERE id = ?',
+                        (1 if excluido else 0, _now_iso() if excluido else None, anuncio_id)
+                    )
+                    conn.commit()
+                    if cur.rowcount == 0:
+                        raise LookupError(f'anuncio {anuncio_id} nao existe')
+                    return excluido
+                self._validar_refs_escopo(conn, monitoramento_id, anuncio_id)
+                conn.execute(
+                    'INSERT INTO marca_anuncio'
+                    ' (monitoramento_id, anuncio_id, favorito, favorito_em, excluido, excluido_em)'
+                    ' VALUES (?, ?, 0, NULL, ?, ?)'
+                    ' ON CONFLICT(monitoramento_id, anuncio_id) DO UPDATE SET'
+                    ' excluido = excluded.excluido, excluido_em = excluded.excluido_em',
+                    (monitoramento_id, anuncio_id, 1 if excluido else 0,
+                     _now_iso() if excluido else None)
                 )
                 conn.commit()
-                if cur.rowcount == 0:
-                    raise LookupError(f'anuncio {anuncio_id} nao existe')
                 return excluido
             finally:
                 conn.close()
@@ -522,7 +668,7 @@ class OfferStore:
             rows = conn.execute(
                 """
                 SELECT v.id, v.iniciada_em, v.origem, v.total_ofertas,
-                       v.vista, v.vista_em,
+                       v.vista, v.vista_em, v.monitoramento_id,
                        (SELECT COUNT(*) FROM oferta o
                         WHERE o.verificacao_id = v.id AND o.descobridora = 1) AS novidades
                 FROM verificacao v ORDER BY v.id DESC LIMIT ?
@@ -532,6 +678,7 @@ class OfferStore:
             return [
                 {
                     'id': r['id'],
+                    'monitoramento_id': r['monitoramento_id'],
                     'iniciada_em': r['iniciada_em'],
                     'origem': r['origem'],
                     'total_ofertas': r['total_ofertas'],
@@ -541,5 +688,276 @@ class OfferStore:
                 }
                 for r in rows
             ]
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------
+    # Monitoramentos (desenho B-016..B-024 — Fase 1, schema v4)
+    # ------------------------------------------------------------------
+
+    _FREQUENCIAS = ('30m', '1h', '2h', '6h', '12h', 'diario')
+    _ESTADOS = ('ativo', 'pausado', 'arquivado')
+
+    @staticmethod
+    def _hora_valida(hora_diario: Optional[str]) -> bool:
+        if not isinstance(hora_diario, str) or len(hora_diario) != 5:
+            return False
+        hh, mm = hora_diario[:2], hora_diario[3:]
+        if not (hh.isdigit() and hora_diario[2] == ':' and mm.isdigit()):
+            return False
+        return 0 <= int(hh) <= 23 and 0 <= int(mm) <= 59
+
+    def _validar_frequencia(self, frequencia: str, hora_diario: Optional[str]) -> str:
+        if frequencia not in self._FREQUENCIAS:
+            raise ValueError(
+                f'frequencia invalida: {frequencia!r} '
+                '(presets: 30m|1h|2h|6h|12h|diario)'
+            )
+        if frequencia == 'diario' and not self._hora_valida(hora_diario):
+            raise ValueError("hora_diario obrigatorio no formato 'HH:MM' quando frequencia=diario")
+        return frequencia
+
+    @staticmethod
+    def _validar_refs_escopo(conn, monitoramento_id: int, anuncio_id: int):
+        if conn.execute('SELECT 1 FROM monitoramento WHERE id = ?',
+                        (monitoramento_id,)).fetchone() is None:
+            raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+        if conn.execute('SELECT 1 FROM anuncio WHERE id = ?',
+                        (anuncio_id,)).fetchone() is None:
+            raise LookupError(f'anuncio {anuncio_id} nao existe')
+
+    def criar_monitoramento(self, titulo: str, frequencia: str,
+                            parametros: Optional[List[Dict[str, Any]]] = None, *,
+                            notificar: bool = True,
+                            hora_diario: Optional[str] = None) -> int:
+        """B-016: nasce Ativo e ja fica pronto para agendar (Fase 2 agenda).
+
+        frequencia = preset aplicado ao pacote inteiro (Q15); `diario`
+        exige hora_diario 'HH:MM' (Q17 — todos os parametros rodam juntos).
+        """
+        titulo = (titulo or '').strip()
+        if not titulo:
+            raise ValueError('titulo obrigatorio')
+        frequencia = self._validar_frequencia(frequencia, hora_diario)
+        with _lock:
+            conn = db.connect(self.db_path)
+            try:
+                cur = conn.execute(
+                    "INSERT INTO monitoramento"
+                    " (titulo, estado, frequencia, hora_diario, notificar, criado_em)"
+                    " VALUES (?, 'ativo', ?, ?, ?, datetime('now'))",
+                    (titulo, frequencia,
+                     hora_diario if frequencia == 'diario' else None,
+                     1 if notificar else 0)
+                )
+                monitoramento_id = cur.lastrowid
+                for p in parametros or []:
+                    self._inserir_parametro(conn, monitoramento_id, p)
+                conn.commit()
+                return monitoramento_id
+            finally:
+                conn.close()
+
+    @staticmethod
+    def _inserir_parametro(conn, monitoramento_id: int,
+                           parametro: Dict[str, Any]) -> int:
+        modelo = (parametro.get('modelo') or '').strip() if isinstance(parametro, dict) else ''
+        if not modelo:
+            raise ValueError('parametro exige modelo')
+        cur = conn.execute(
+            'INSERT INTO monitoramento_parametro'
+            ' (monitoramento_id, marca, modelo, ano_min, ano_max, preco_min, preco_max, localizacao)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (
+                monitoramento_id,
+                parametro.get('marca'),
+                modelo,
+                parametro.get('ano_min'),
+                parametro.get('ano_max'),
+                parametro.get('preco_min'),
+                parametro.get('preco_max'),
+                parametro.get('localizacao'),
+            )
+        )
+        return cur.lastrowid
+
+    _MONITORAMENTO_SELECT = (
+        'SELECT m.*,'
+        ' (SELECT COUNT(*) FROM monitoramento_parametro p'
+        '   WHERE p.monitoramento_id = m.id) AS n_parametros,'
+        ' (SELECT COUNT(*) FROM verificacao v'
+        '   WHERE v.monitoramento_id = m.id) AS n_verificacoes'
+        ' FROM monitoramento m'
+    )
+
+    def listar_monitoramentos(self) -> List[Dict[str, Any]]:
+        conn = db.connect(self.db_path)
+        try:
+            rows = conn.execute(
+                self._MONITORAMENTO_SELECT + ' ORDER BY m.id'
+            ).fetchall()
+            return [self._row_to_monitoramento(r) for r in rows]
+        finally:
+            conn.close()
+
+    def obter_monitoramento(self, monitoramento_id: int) -> Dict[str, Any]:
+        conn = db.connect(self.db_path)
+        try:
+            row = conn.execute(
+                self._MONITORAMENTO_SELECT + ' WHERE m.id = ?', (monitoramento_id,)
+            ).fetchone()
+            if row is None:
+                raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+            return self._row_to_monitoramento(row)
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _row_to_monitoramento(r) -> Dict[str, Any]:
+        return {
+            'id': r['id'],
+            'titulo': r['titulo'],
+            'estado': r['estado'],
+            'frequencia': r['frequencia'],
+            'hora_diario': r['hora_diario'],
+            'cron': r['cron'],
+            'notificar': bool(r['notificar']),
+            'ultima_execucao': r['ultima_execucao'],
+            'ultima_falha': r['ultima_falha'],
+            'criado_em': r['criado_em'],
+            'n_parametros': r['n_parametros'],
+            'n_verificacoes': r['n_verificacoes'],
+        }
+
+    def atualizar_monitoramento(self, monitoramento_id: int, *,
+                                titulo: Optional[str] = None,
+                                frequencia: Optional[str] = None,
+                                hora_diario: Optional[str] = None,
+                                notificar: Optional[bool] = None,
+                                parametros: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """B-017: edita o pacote (o re-agendamento em si e da Fase 2).
+
+        frequencia != diario limpa hora_diario; frequencia=diario exige
+        hora_diario nova ou ja persistida. parametros=list SUBSTITUI todos.
+        """
+        with _lock:
+            conn = db.connect(self.db_path)
+            try:
+                atual = conn.execute(
+                    'SELECT * FROM monitoramento WHERE id = ?', (monitoramento_id,)
+                ).fetchone()
+                if atual is None:
+                    raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+
+                if frequencia is not None:
+                    self._validar_frequencia(
+                        frequencia,
+                        hora_diario if hora_diario is not None else atual['hora_diario']
+                    )
+                    nova_hora = hora_diario if frequencia == 'diario' else None
+                else:
+                    nova_hora = atual['hora_diario']
+                    if hora_diario is not None:
+                        if atual['frequencia'] != 'diario':
+                            raise ValueError('hora_diario so vale para frequencia=diario')
+                        self._validar_frequencia('diario', hora_diario)
+                        nova_hora = hora_diario
+
+                campos: List[str] = []
+                valores: List[Any] = []
+                if titulo is not None:
+                    titulo = (titulo or '').strip()
+                    if not titulo:
+                        raise ValueError('titulo obrigatorio')
+                    campos.append('titulo = ?')
+                    valores.append(titulo)
+                if frequencia is not None:
+                    campos.append('frequencia = ?')
+                    valores.append(frequencia)
+                    campos.append('hora_diario = ?')
+                    valores.append(nova_hora)
+                elif hora_diario is not None:
+                    campos.append('hora_diario = ?')
+                    valores.append(nova_hora)
+                if notificar is not None:
+                    campos.append('notificar = ?')
+                    valores.append(1 if notificar else 0)
+                if not campos and parametros is None:
+                    raise ValueError('nada para atualizar')
+                if campos:
+                    valores.append(monitoramento_id)
+                    conn.execute(
+                        'UPDATE monitoramento SET ' + ', '.join(campos) + ' WHERE id = ?',
+                        valores
+                    )
+                if parametros is not None:
+                    conn.execute(
+                        'DELETE FROM monitoramento_parametro WHERE monitoramento_id = ?',
+                        (monitoramento_id,)
+                    )
+                    for p in parametros:
+                        self._inserir_parametro(conn, monitoramento_id, p)
+                conn.commit()
+            finally:
+                conn.close()
+        return self.obter_monitoramento(monitoramento_id)
+
+    def alternar_estado_monitoramento(self, monitoramento_id: int, estado: str) -> str:
+        """B-022: ativo executa; pausado interrompe (retomavel); arquivado
+        mantem lista/historico visiveis, sem agendar."""
+        if estado not in self._ESTADOS:
+            raise ValueError(f"estado invalido: {estado!r} (estados: ativo|pausado|arquivado)")
+        with _lock:
+            conn = db.connect(self.db_path)
+            try:
+                cur = conn.execute(
+                    'UPDATE monitoramento SET estado = ? WHERE id = ?',
+                    (estado, monitoramento_id)
+                )
+                conn.commit()
+                if cur.rowcount == 0:
+                    raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+                return estado
+            finally:
+                conn.close()
+
+    def deletar_monitoramento(self, monitoramento_id: int) -> None:
+        """B-023: DESTRUTIVO — verificacoes, ofertas e marcacoes somem juntos.
+
+        Anuncios NAO sao removidos (Q8a: identidade global por link — o
+        mesmo anuncio pode viver em outro monitoramento). Parametros e
+        marcas caem no ON DELETE CASCADE; ofertas e verificacoes sao
+        removidas explicitamente (oferta nao tem cascade para verificacao).
+        """
+        with _lock:
+            conn = db.connect(self.db_path)
+            try:
+                if conn.execute('SELECT 1 FROM monitoramento WHERE id = ?',
+                                (monitoramento_id,)).fetchone() is None:
+                    raise LookupError(f'monitoramento {monitoramento_id} nao existe')
+                conn.execute(
+                    'DELETE FROM oferta WHERE verificacao_id IN'
+                    ' (SELECT id FROM verificacao WHERE monitoramento_id = ?)',
+                    (monitoramento_id,)
+                )
+                conn.execute(
+                    'DELETE FROM verificacao WHERE monitoramento_id = ?',
+                    (monitoramento_id,)
+                )
+                conn.execute('DELETE FROM monitoramento WHERE id = ?', (monitoramento_id,))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def listar_parametros(self, monitoramento_id: int) -> List[Dict[str, Any]]:
+        conn = db.connect(self.db_path)
+        try:
+            rows = conn.execute(
+                'SELECT id, monitoramento_id, marca, modelo, ano_min, ano_max,'
+                ' preco_min, preco_max, localizacao'
+                ' FROM monitoramento_parametro WHERE monitoramento_id = ? ORDER BY id',
+                (monitoramento_id,)
+            ).fetchall()
+            return [dict(r) for r in rows]
         finally:
             conn.close()
