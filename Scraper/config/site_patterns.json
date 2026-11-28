@@ -1,0 +1,90 @@
+{
+  "sites": {
+    "olx": {
+      "base_url": "https://www.olx.com.br",
+      "search_url": "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/{variables}?{query}",
+      "selectors": {
+        "container": "section.olx-adcard",
+        "title": "h2, h3, [class*='title'], [data-testid*='title']",
+        "price": "[class*='price'], [data-testid*='price'], .price",
+        "location": "[class*='location'], [data-testid*='location'], .location",
+        "link": "a[href]",
+        "image": "img[src]",
+        "details": "[class*='detail'], [class*='info']",
+        "detail_items": "div, span, p"
+      },
+      "variables_template": "{marca}",
+      "query_template": "q={modelo}&pe={preco_max}&rs={ano_min}&re={ano_max}"
+    },
+    "mercadolivre": {
+      "base_url": "https://www.mercadolivre.com.br",
+      "search_url": "https://lista.mercadolivre.com.br/veiculos/carros-caminhonetes/{variables}_NoIndex_True_VEHICLE*TYPE_398351?{query}",
+      "selectors": {
+        "container": ".ui-search-result__wrapper",
+        "title": ".poly-component__title, h2",
+        "price": ".andes-money-amount__fraction, .poly-price__current",
+        "location": ".poly-component__location",
+        "link": ".poly-component__title[href], a[href]",
+        "image": ".poly-component__picture[src], img[src]",
+        "details": ".poly-component__attributes-list",
+        "detail_items": ".poly-attributes_list__item",
+        "km": ".poly-attributes_list__item:contains('Km')",
+        "year": ".poly-attributes_list__item:contains('ano'), .poly-attributes_list__item:contains('20')"
+      },
+      "variables_template": "{marca}/{modelo}/_PriceRange_{preco_min}-{preco_max}",
+      "query_template": ""
+    },
+    "vipleiloes": {
+      "base_url": "https://www.vipleiloes.com.br",
+      "search_url": "https://www.vipleiloes.com.br/Veiculos/ListarVeiculos?{query}",
+      "selectors": {
+        "container": "#cardmode a.itm-cdlink, #cardmode .itm-cdlink",
+        "title": ".itm-name",
+        "price": ".itm-value",
+        "location": ".itm-info span:-soup-contains('Local') + span, .itm-info:-soup-contains('Local')",
+        "link": "a.itm-cdlink[href]",
+        "image": ".itm-imgsrc[src], img[src]",
+        "details": ".itm-body",
+        "detail_items": ".itm-info, .itm-start",
+        "status": ".itm-statusname",
+        "data_leilao": ".itm-start:-soup-contains('Leilão')"
+      },
+      "query_template": "palavraChave={modelo}&valorMaximo={preco_max}"
+    },
+    "superbid": {
+      "base_url": "https://www.superbid.net",
+      "search_url": "https://www.superbid.net/busca/{variables}?{query}",
+      "selectors": {
+        "container": "div[id^='offer-'], .sc-e3d24123-0",
+        "title": ".sc-e3d24123-8, [data-auction-name]",
+        "price": ".sc-e3d24123-17, .sc-e3d24123-16 p",
+        "location": ".sc-e3d24123-12",
+        "link": "a.sc-e3d24123-0[href], a[href^='/oferta/']",
+        "image": ".sc-1771f382-3 img[src]",
+        "details": "",
+        "lote": ".sc-e3d24123-7",
+        "data_leilao": ".sc-e3d24123-6",
+        "lances": ".sc-e3d24123-15:contains('lance')",
+        "categoria": "[data-auction-category]",
+        "marca": "[data-auction-brand]"
+      },
+      "variables_template": "{modelo}",
+      "query_template": "searchType=opened&filter=price:range[{preco_min}TO{preco_max}]&pageNumber=1&pageSize=30&orderBy=score:desc"
+    },
+    "daniel garcia leiloes": {
+      "base_url": "https://www.danielgarcialeiloes.com.br",
+      "search_url": "https://www.danielgarcialeiloes.com.br/lotes/search?{query}",
+      "selectors": {
+        "container": ".mx-auto",
+        "title": "div[style*='text-align: justify']",
+        "price": ".my-auto h4",
+        "location": "div[style*='text-align: justify']",
+        "link": "a[href*='/item/'][href*='/detalhes']",
+        "image": "a[style*='background: url']",
+        "status": ".label_lote"
+      },
+      "query_template": "tipo=&data_leilao_ini=&data_leilao_fim=&lance_inicial_ini=&lance_inicial_fim=&address_uf=&address_cidade_ibge=&address_logradouro=&processo=&executado=&exequente=&advogado=&comitente_id=&search={modelo}"
+    }
+  }
+  
+}
