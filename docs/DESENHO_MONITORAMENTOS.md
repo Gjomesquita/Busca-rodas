@@ -144,9 +144,12 @@ POST   /scrape                              — B-025 Busca Avulsa (SEM gravar; 
 
 ## 7. Fases (cada uma mergeável)
 
-**Progresso (2026-11-27)**: Fases 1–3 ✅ (backend: schema, scheduler, API), Fase 4 ✅
-implementada (4a painel + 4b visão interna; smoke visual feito), **Fase 5 pendente**
-(validação ponta a ponta B-016..B-027 + teste manual do push no navegador real).
+**Progresso (2026-11-27)**: Fases 1–4 ✅ (schema, scheduler, API, frontend 4a+4b).
+**Fase 5 parcial**: pytest 101 verde; smoke HTTP ao vivo (backend real, banco novo) OK
+para B-016, B-017, B-020, B-021 (erro 404), B-022, B-023, B-025 (validação); B-018/B-026/B-027
+cobertos só por pytest (`test_scheduler.py`). **Pendente (manual, no navegador do usuário)**:
+push real com subscription ativa + deep-link ao clicar; busca avulsa com resultados reais
+(`POST /scrape` não foi exercitado ao vivo); favorito/exclusão com ofertas reais na UI.
 Notas de implementação: o schema nasceu como **v4** (não v3 — v3 já era usado pelo
 módulo de exclusão); o deep-link do push ficou como query-string
 `/?tab=monitoramentos&monitoramento={id}[&excluidos=1]` (não há router no frontend);
