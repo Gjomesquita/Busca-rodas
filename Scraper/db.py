@@ -17,8 +17,11 @@ mesma mudanca entra como v4):
 Migracao para DBs antigas (Q10 — historico zerado): o banco pre-v4 e
 ARQUIVADO como uma copia unica `*-v2.db` fora do ar e o banco novo nasce
 vazio, ja com o Monitoramento padrao semeado a partir de parameters.json.
-Por isso nao existe ALTER TABLE aqui: DBs migradas nunca recebem o novo
-schema — elas sao substituidas.
+
+Da v4 em diante o banco migra NO LUGAR (docs/DESENHO_DEDUP_OFERTA.md,
+secao 10): a fronteira do arquivamento e fixa (_VERSAO_MONITORAMENTOS) e
+cada migracao carimba a propria versao (_carimbar_versao), de modo que
+subir SCHEMA_VERSION nunca zera um banco com dados.
 """
 
 import json
@@ -121,6 +124,12 @@ CREATE INDEX IF NOT EXISTS idx_marca_anuncio_anuncio ON marca_anuncio(anuncio_id
 
 SCHEMA_VERSION = 4
 
+# Fronteira do arquivamento (Q10): so bancos ANTERIORES aos Monitoramentos
+# sao arquivados e recriados. Da v4 em diante o banco migra no lugar —
+# subir SCHEMA_VERSION nunca pode zerar dados (docs/DESENHO_DEDUP_OFERTA.md,
+# secao 10, achado A2).
+_VERSAO_MONITORAMENTOS = 4
+
 
 def get_db_path():
     """Caminho do banco: env SQLITE_PATH ou padrao Scraper/data/ofertas.db."""
@@ -215,12 +224,14 @@ def _e_db_legada(path):
     """DB pre-v4 = tem verificacao (dados) e schema_info anterior a v4.
 
     Arquivo inexistente ou vazio nao e legado — e nascimento de banco novo.
+    Compara com _VERSAO_MONITORAMENTOS (fixa), NUNCA com SCHEMA_VERSION:
+    um banco v4 diante do codigo v5 migra no lugar, nao e arquivado.
     """
     if not os.path.exists(path):
         return False
     if not _tabela_existe(path, 'verificacao'):
         return False
-    return _versao_schema(path) < SCHEMA_VERSION
+    return _versao_schema(path) < _VERSAO_MONITORAMENTOS
 
 
 def _caminho_arquivo(path):
@@ -320,10 +331,7 @@ def _migrar_v2(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS idx_anuncio_excluido ON anuncio(excluido, ultimo_visto DESC)'
     )
-    conn.execute(
-        'UPDATE schema_info SET version = ? WHERE version < ?',
-        (SCHEMA_VERSION, SCHEMA_VERSION)
-    )
+    _carimbar_versao(conn, 2)
 
 
 def _migrar_v3(conn):
@@ -336,10 +344,7 @@ def _migrar_v3(conn):
         'CREATE INDEX IF NOT EXISTS idx_oferta_anuncio_capturada'
         ' ON oferta(anuncio_id, capturada_em DESC, id DESC)'
     )
-    conn.execute(
-        'UPDATE schema_info SET version = ? WHERE version < ?',
-        (SCHEMA_VERSION, SCHEMA_VERSION)
-    )
+    _carimbar_versao(conn, 3)
 
 
 def _migrar_v4(conn):
@@ -352,22 +357,27 @@ def _migrar_v4(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS idx_verificacao_monitoramento ON verificacao(monitoramento_id)'
     )
-    conn.execute(
-        'UPDATE schema_info SET version = ? WHERE version < ?',
-        (SCHEMA_VERSION, SCHEMA_VERSION)
-    )
+    _carimbar_versao(conn, 4)
 
 
 def _migrar_colunas_localizacao(conn):
     """Colunas cidade/bairro em oferta (localizacao estruturada da coleta).
 
-    Aditiva e idempotente, SEM mudar a versao do schema: hoje subir
-    SCHEMA_VERSION faria _e_db_legada arquivar bancos v4 e recria-los
-    vazios. Bancos novos ja nascem com as colunas pela _SCHEMA; bancos v4
-    existentes ganham via ALTER no boot.
+    Aditiva e idempotente, sem versao propria: roda em todo boot e so age
+    quando a coluna falta. Bancos novos ja nascem com as colunas pela
+    _SCHEMA; bancos v4 existentes ganham via ALTER.
     """
     colunas = {r['name'] for r in conn.execute('PRAGMA table_info(oferta)').fetchall()}
     if 'cidade' not in colunas:
         conn.execute('ALTER TABLE oferta ADD COLUMN cidade TEXT')
     if 'bairro' not in colunas:
         conn.execute('ALTER TABLE oferta ADD COLUMN bairro TEXT')
+
+
+def _carimbar_versao(conn, versao):
+    """Registra que o banco chegou a `versao` — sem nunca rebaixar.
+
+    Cada migracao carimba a PROPRIA versao: carimbar SCHEMA_VERSION faria
+    uma migracao antiga declarar pronta uma mudanca que ainda nao rodou.
+    """
+    conn.execute('UPDATE schema_info SET version = ? WHERE version < ?', (versao, versao))
