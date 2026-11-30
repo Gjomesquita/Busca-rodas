@@ -1,6 +1,6 @@
 # Desenho — Deduplicação de Oferta (schema v5): presença por Monitoramento + estados de oferta
 
-**Status**: Decisões aprovadas (D1–D8 do usuário, 2026-11-30); texto em revisão. Substitui a proposta
+**Status**: Implementado (lotes 0–7, 2026-11-30) e validado localmente; falta acompanhar uma semana em produção (`docs/PLANNING.md` §8). Decisões D1–D8 do usuário, 2026-11-30. Substitui a proposta
 anterior ("v4 com `observado_ate`"), escrita antes dos Monitoramentos múltiplos.
 **Base**: `docs/DESENHO_ABA_OFERTAS.md` (B-001..B-011), `docs/DESENHO_EXCLUSAO_OFERTAS.md`
 (B-012..B-015), `docs/DESENHO_MONITORAMENTOS.md` (B-016..B-027), `docs/CONTEXT.md`.
@@ -387,7 +387,7 @@ Cada lote termina com `pytest` inteiro verde (suíte atual + testes novos do lot
 | 4 | `feat(ofertas): escrita deduplicada com presenca e estado` | §6, §8 e §9 — **implementado** (`registrar_verificacao` abre com `BEGIN IMMEDIATE`; entrada em `oferta` só na 1ª vez do anúncio no Monitoramento; projeção, `n_ofertas` e preço atual pela presença e pelo estado corrente). Ensaio com os dados reais: 10 verificações × 593 anúncios → 0 linhas novas em `oferta` (antes 5.930), ~71 ms por verificação, listagem escopada ~10 ms, painel ~4 ms | `Scraper/tests/test_dedup_gravacao.py` (11): verificações iguais → 1 estado e 1 entrada; mudança de preço fecha e abre estado; mesmo anúncio em dois Monitoramentos (Q8a); link repetido na mesma verificação; UF ausente e data colada não abrem estado; escrita deduplicada não dispara reconciliação; preço atual do estado corrente; novidade com preço da descoberta; painel pela presença; **dois processos** gravando o mesmo link → 1 estado corrente e cadeia coerente. Suíte antiga sem nenhum assert alterado |
 | 5 | `test(ofertas): cascata de exclusao com presenca e estados preservados` | §11 — **implementado** (o comportamento já vinha do schema v5: presença com `ON DELETE CASCADE` e estado sem FK para verificação; o lote fixa as garantias em testes e documenta a deleção) | `Scraper/tests/test_dedup_cascata.py` (6): lista, painel, novidades e presença de M2 idênticas após deletar M1; presença e entradas do dono removidas sem deixar órfãs; estados mantidos, inclusive do anúncio que só M1 via (D5); preço atual e histórico do anúncio compartilhado intactos; M2 continua gravando e o boot seguinte não reconcilia nada. Validados por mutação: apagar estados, desligar a cascata ou apagar a presença de outro Monitoramento fazem os testes falharem |
 | 6 | `feat(notificacoes): push de queda de preco por monitoramento` | §7 — **implementado** (`quedas_preco` no resumo de `registrar_verificacao`, base `anuncio_monitoramento.ultimo_preco`; `tipo='queda_preco'` em `send_new_offers_notification`, push próprio no scheduler). Ensaio com os dados reais: 3 quedas simuladas detectadas na verificação certa e nenhuma na volta ao preço anterior | `Scraper/tests/test_queda_preco.py` (11): queda no Monitoramento que viu; M2 recebe a sua na própria execução, uma vez só; alta não notifica e vira a nova base; entrada e 1ª execução não são queda; reaparecido tem precedência; preço ausente não notifica nem zera a base; arredondamento de centavos não é queda; link repetido gera uma queda; push separado do de novidades; toggle `notificar`; copy, corpo e deep-link do push |
-| 7 | `docs: glossario e planning da deduplicacao de oferta` + QA | `CONTEXT.md` (§16) e `PLANNING.md`; QA com `SQLITE_PATH` separado sobre cópia de banco v4 com dados; uma semana observando estados/dia e quedas/dia | Smoke ao vivo: B-020, B-024, push de queda simulado |
+| 7 | `docs: glossario e planning da deduplicacao de oferta` + QA | §16 no `CONTEXT.md` (Oferta redefinida; Estado da Oferta, Presença e Queda de preço novos; Novidade e Verificação ajustadas) e `PLANNING.md` §8 (o que observar depois do deploy) — **implementado** | QA ao vivo: API real (`uvicorn`, porta separada, `SQLITE_PATH` numa cópia v4 com os dados reais migrada para v5, Monitoramento pausado, nenhum push real): painel com 593 pela presença; lista com 439 (presentes menos excluídos, B-013) e preço do estado corrente; filtros de preço/UF/região; execução simulada com 2 quedas → um push de queda separado com copy e deep-link certos, nenhum push de novidade, nenhuma linha nova em `oferta`; a API (outro processo) mostra o preço novo; excluídos que voltaram reaparecem (B-014). **Pendente**: uma semana em produção observando estados/dia e quedas/dia |
 
 Os lotes 0 e 3 são independentes e podem ir antes. Os lotes 1 → 2 → 4 → 5 → 6 são
 sequenciais.
@@ -436,11 +436,12 @@ sequenciais.
 
 ## 18. Critérios de sucesso
 
-- [ ] Banco v4 com dados migra para v5 **sem ser arquivado**, com backup `-pre-v5`
-- [ ] Verificações sem mudança não criam linhas em `oferta` nem em `oferta_estado`
-- [ ] Mesmo anúncio em dois Monitoramentos: novidade em ambos, um único estado corrente
-- [ ] Lista, painel, banner, deep-link e exclusão com os mesmos resultados de hoje (suíte atual verde)
-- [ ] Localização da OLX sem data relativa na tela e no estado
-- [ ] Queda de preço gera push separado no Monitoramento certo, respeitando o toggle
-- [ ] Deletar um Monitoramento não altera a lista nem os preços de outro
-- [ ] QA com banco separado + uma semana observando estados/dia e quedas/dia
+- [x] Banco v4 com dados migra para v5 **sem ser arquivado**, com backup `-pre-v5`
+- [x] Verificações sem mudança não criam linhas em `oferta` nem em `oferta_estado`
+- [x] Mesmo anúncio em dois Monitoramentos: novidade em ambos, um único estado corrente
+- [x] Lista, painel, banner, deep-link e exclusão com os mesmos resultados de hoje (suíte atual verde)
+- [x] Localização da OLX sem data relativa na tela e no estado
+- [x] Queda de preço gera push separado no Monitoramento certo, respeitando o toggle
+- [x] Deletar um Monitoramento não altera a lista nem os preços de outro
+- [x] QA com banco separado (2026-11-30)
+- [ ] Uma semana em produção observando estados/dia e quedas/dia (`PLANNING.md` §8)
