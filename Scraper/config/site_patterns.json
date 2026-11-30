@@ -13,8 +13,8 @@
         "details": "[class*='detail'], [class*='info']",
         "detail_items": "div, span, p"
       },
-      "variables_template": "{marca}",
-      "query_template": "q={modelo}&pe={preco_max}&rs={ano_min}&re={ano_max}"
+      "variables_template": "{marca}/{modelo_path}",
+      "query_template": "ps={preco_min}&pe={preco_max}&rs={ano_min}&re={ano_max}"
     },
     "mercadolivre": {
       "base_url": "https://www.mercadolivre.com.br",
