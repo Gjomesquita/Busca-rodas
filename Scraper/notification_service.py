@@ -1,0 +1,135 @@
+import json
+import os
+from typing import List, Dict, Any, Optional
+from pywebpush import webpush, WebPushException
+import logging
+
+logger = logging.getLogger(__name__)
+
+class NotificationService:
+    def __init__(self):
+        self.subscriptions_file = os.path.join(os.path.dirname(__file__), 'subscriptions.json')
+        self.subscriptions = self._load_subscriptions()
+    
+    def _load_subscriptions(self) -> List[Dict[str, Any]]:
+        """Load push notification subscriptions from file"""
+        try:
+            if os.path.exists(self.subscriptions_file):
+                with open(self.subscriptions_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+        except Exception as e:
+            logger.error(f"Error loading subscriptions: {e}")
+        return []
+    
+    def _save_subscriptions(self):
+        """Save push notification subscriptions to file"""
+        try:
+            with open(self.subscriptions_file, 'w', encoding='utf-8') as f:
+                json.dump(self.subscriptions, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.error(f"Error saving subscriptions: {e}")
+    
+    def add_subscription(self, subscription: Dict[str, Any]) -> bool:
+        """Add a new push notification subscription"""
+        try:
+            # Check if subscription already exists
+            endpoint = subscription.get('endpoint', '')
+            for sub in self.subscriptions:
+                if sub.get('endpoint') == endpoint:
+                    return True  # Already exists
+            
+            self.subscriptions.append(subscription)
+            self._save_subscriptions()
+            logger.info(f"Added new subscription: {endpoint}")
+            return True
+        except Exception as e:
+            logger.error(f"Error adding subscription: {e}")
+            return False
+    
+    def remove_subscription(self, endpoint: str) -> bool:
+        """Remove a push notification subscription"""
+        try:
+            self.subscriptions = [sub for sub in self.subscriptions if sub.get('endpoint') != endpoint]
+            self._save_subscriptions()
+            logger.info(f"Removed subscription: {endpoint}")
+            return True
+        except Exception as e:
+            logger.error(f"Error removing subscription: {e}")
+            return False
+    
+    def send_notification(self, title: str, body: str, data: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
+        """Send push notification to all subscribed users. Returns a summary of the send."""
+        summary = {"total": len(self.subscriptions), "sent": 0, "failed": 0, "removed": 0}
+        if not self.subscriptions:
+            logger.info("No subscriptions to send notifications to")
+            return summary
+        
+        payload = {
+            "title": title,
+            "body": body,
+            "icon": "/car-icon.svg",
+            "badge": "/car-icon.svg",
+            "data": data or {}
+        }
+        
+        failed_subscriptions = []
+        
+        for subscription in self.subscriptions:
+            try:
+                webpush(
+                    subscription_info=subscription,
+                    data=json.dumps(payload),
+                    vapid_private_key=os.getenv('VAPID_PRIVATE_KEY', ''),
+                    vapid_claims={
+                        "sub": "mailto:admin@buscador-veiculos.com"
+                    }
+                )
+                summary["sent"] += 1
+                logger.info(f"Notification sent to {subscription.get('endpoint', 'unknown')}")
+            except WebPushException as e:
+                summary["failed"] += 1
+                logger.error(f"Failed to send notification: {e}")
+                # NOTE: e.response is falsy for HTTP >= 400 (requests.Response.__bool__),
+                # so compare with `is not None` instead of truthiness
+                if e.response is not None and e.response.status_code in [410, 404]:
+                    # Subscription is no longer valid
+                    failed_subscriptions.append(subscription)
+            except Exception as e:
+                summary["failed"] += 1
+                logger.error(f"Unexpected error sending notification: {e}")
+        
+        # Remove failed subscriptions
+        for failed_sub in failed_subscriptions:
+            if self.remove_subscription(failed_sub.get('endpoint', '')):
+                summary["removed"] += 1
+        
+        return summary
+    
+    def send_new_offers_notification(self, new_offers: List[Dict[str, Any]]):
+        """Send notification about new vehicle offers"""
+        if not new_offers:
+            return
+        
+        count = len(new_offers)
+        title = f"🚗 {count} nova(s) oferta(s) encontrada(s)!"
+        
+        # Create body with sample offers
+        sample_offers = new_offers[:3]  # Show first 3 offers
+        body_lines = []
+        for offer in sample_offers:
+            price = offer.get('preco', 0)
+            price_str = f"R$ {price:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.') if price > 0 else "Preço não informado"
+            body_lines.append(f"• {offer.get('titulo', 'N/A')} - {price_str}")
+        
+        body = "\n".join(body_lines)
+        if count > 3:
+            body += f"\n... e mais {count - 3} oferta(s)"
+        
+        data = {
+            "type": "new_offers",
+            "count": count,
+            "offers": new_offers[:5]  # Include first 5 offers in data
+        }
+        
+        self.send_notification(title, body, data)
+

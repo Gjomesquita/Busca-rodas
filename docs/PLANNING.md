@@ -1,0 +1,149 @@
+# Planejamento — Decisões Pendentes
+
+Este documento registra questões abertas sobre a arquitetura futura do Buscador de Veículos, identificadas durante a sessão de domain modeling. Nada aqui é decisão final — são pontos para reflexão mais profunda e eventual transformação em ADRs.
+
+---
+
+## 1. 🗺️ Arquitetura Geral
+
+### Cenário Atual (v0.1)
+
+```
+Frontend React (+ Service Worker PWA)
+    ↕ HTTP REST
+Backend Python + FastAPI (+ curl_cffi, APScheduler)
+    ↓
+JSON files (persistência)
+```
+
+### Visão Desejada (declarada pelo usuário)
+
+> Ferramenta web e mobile, facilmente portável, executável em outras máquinas ou apenas com APK. Mínima infraestrutura de API, se possível.
+
+### Perguntas em Aberto
+
+- ❓ **Flutter vs React + Android nativo?** O usuário quer explorar antes de decidir. Pendente de uma definição mais clara do produto.
+- ❓ **Backend como API mínima vs scraping no dispositivo?** Anti-bot robusto (curl_cffi) exige servidor. Scraping no dispositivo não consegue impersonar TLS fingerprint.
+- ❓ **Persistência em JSON é suficiente?** O usuário aprecia a legibilidade do JSON. Alternativas: SQLite (embarcado), PostgreSQL (servidor), ou manter JSON.
+
+---
+
+## 2. 🎯 Stack de Frontend — Questões para Decidir
+
+| Critério | Flutter | React + Kotlin |
+|----------|---------|----------------|
+| Web desktop | ✅ Sim | ✅ Excelente |
+| Android | ✅ Sim | ✅ Kotlin nativo |
+| iOS | ✅ Sim | ❌ Swift separado |
+| Notificações nativas | ✅ Nativo | ✅ Nativo (Android) |
+| Background processing | ✅ Isolates | ✅ WorkManager |
+| Reuso de código | ✅ 1 codebase | ❌ 2 projetos |
+| Bundle size web | ⚠️ ~3MB | ✅ Leve |
+| Maturidade mobile | ✅ Excelente | ✅ Nativo |
+| Portabilidade (APK só) | ✅ APK + web opcional | ❌ Precisa web separado |
+| Anti-bot (scraping local) | ❌ Fraco | ❌ Fraco |
+
+**Decisão**: Adiada. Depende de priorizar mobile-first vs web-first.
+
+---
+
+## 3. 🔄 Dinamismo de Sites — Questão de Segurança e Arquitetura
+
+### Problema
+
+> "Travar na API exposta dificulta inserir novos padrões de site ou correções."
+
+### Cenários Propostos
+
+#### Cenário A — Cliente envia padrões
+```
+POST /scrape
+{
+  "params": {...},
+  "patterns": {
+    "olx": { "search_url": "...", "selectors": {...} }
+  }
+}
+```
+- ✅ Backen vira "máquina de scraping genérica"
+- ✅ Qualquer cliente pode buscar qualquer site
+- ❌ **Risco de segurança**: cliente malicioso pode usar a API para scraping arbitrário
+- ❌ Payload grande em cada requisição
+- ❌ Versionamento de seletores complexo (cada cliente tem versão diferente)
+
+#### Cenário B — Backend serve padrões, frontend escolhe
+```
+GET  /sites → lista de fontes disponíveis
+POST /scrape → { "params": {...}, "sites": ["olx", "mercadolivre"] }
+```
+- ✅ Backend mantém a verdade centralizada
+- ✅ Fácil versionar e corrigir padrões
+- ❌ Ainda precisa de deploy no backend para adicionar fonte nova
+
+#### Cenário C — Híbrido (built-in + override)
+```
+POST /scrape
+{
+  "params": {...},
+  "sites": ["olx"],
+  "custom_patterns": {
+    "meusite": { "search_url": "...", "selectors": {...} }
+  }
+}
+```
+- ✅ Fontes conhecidas funcionam sem configuração extra
+- ✅ Usuário avançado pode adicionar fontes customizadas
+- ⚠️ Ataque: override malicioso de padrões built-in
+- ⚠️ Ataque: injeção de CSS selectors que vazam dados
+
+### Riscos de Segurança Identificados (Cenário A e C)
+
+| Risco | Gravidade | Mitigação |
+|-------|-----------|-----------|
+| Uso da API para scraping arbitrário de qualquer URL | 🔴 Alta | Whitelist de domínios permitidos no backend |
+| Injeção de seletores CSS maliciosos (ex: extrair dados de páginas internas) | 🟡 Média | Validar que selectors só operam no HTML retornado pela URL de busca |
+| Override de padrões de fontes conhecidas para redirecionar a sites maliciosos | 🔴 Alta | Ignorar override para fontes built-in, só aceitar para fontes novas |
+| Versionamento quebrado (site muda HTML, cliente antigo envia selectores quebrados) | 🟢 Baixa | Backend retorna warning se padrão cliente difere do built-in |
+| Cliente envia URL de busca arbitrária para fazer SSRF | 🔴 Alta | Validar URL contra template esperado; não aceitar URL arbitrária |
+
+### Decisão
+
+Aguardando reflexão mais profunda do usuário. Recomendação inicial: **Cenário B** (backend centraliza padrões) como padrão, com possibilidade de evoluir para **Cenário C** (override) apenas para fontes novas, nunca para built-in.
+
+---
+
+## 4. 💰 Custo de Infraestrutura
+
+### Modelos Possíveis
+
+| Modelo | Custo/mês | Anti-bot | Portabilidade | Complexidade |
+|--------|-----------|----------|---------------|--------------|
+| Self-host VPS (API + app web) | R$ 20-50 | ✅ curl_cffi | Média (Docker) | Média |
+| Serverless (Render/Railway free) | Grátis até limite | ✅ curl_cffi | Alta (git push) | Baixa |
+| App-only (scraping no device) | Só dados | ❌ Fraco | Máxima (só APK) | Alta (desenvolvimento) |
+| Híbrido (API gratuita + app local) | ~R$ 0-10 | ✅ no servidor | Alta | Média |
+
+**Questão em aberto**: Qual modelo faz sentido para o público-alvo?
+
+---
+
+## 5. ⏰ Agendamento de Buscas
+
+| Abordagem | Prós | Contras |
+|-----------|------|---------|
+| **APScheduler (backend)** | Robusto, roda 24/7 | O usuário disse que não conseguiu fazer funcionar |
+| **WorkManager (Android nativo)** | Nativo, não depende de servidor | Só funciona no Android |
+| **AlarmManager + foreground service** | Confiável | Consome bateria |
+| **Cron no servidor (Linux)** | Simples, confiável | Precisa de VPS |
+| **github-actions scheduler** | Grátis (GitHub) | Público, limite de execução |
+| **cron-job.org (serviço externo)** | Grátis, chama webhook | Dependente de terceiro |
+
+**Questão**: Onde o schedule deve rodar? No servidor (back-end) ou no dispositivo (app)?
+
+---
+
+## Histórico
+
+| Data | Notas |
+|------|-------|
+| 2026-07-07 | Sessão de domain modeling inicial — perguntas abertas registradas |
