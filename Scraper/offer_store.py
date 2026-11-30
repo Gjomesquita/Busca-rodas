@@ -363,6 +363,18 @@ class OfferStore:
         if preco_min is not None and preco_max is not None and preco_min > preco_max:
             raise ValueError("preco_min nao pode ser maior que preco_max")
 
+        # B-021: no escopo de um monitoramento, a marcacao escopada vence a
+        # global — os MESMOS valores filtram, ordenam e voltam no item (o
+        # flag devolvido nunca diverge do filtro aplicado).
+        if monitoramento_id is not None:
+            favorito_expr = 'COALESCE(ma.favorito, a.favorito)'
+            excluido_expr = '(a.excluido = 1 OR COALESCE(ma.excluido, 0) = 1)'
+            excluido_em_expr = 'COALESCE(ma.excluido_em, a.excluido_em)'
+        else:
+            favorito_expr = 'a.favorito'
+            excluido_expr = 'a.excluido'
+            excluido_em_expr = 'a.excluido_em'
+
         where = []
         params: List[Any] = []
         # B-013: por padrao so ativos; excluido=True lista so os excluidos
@@ -377,11 +389,8 @@ class OfferStore:
                 # B-021: exclusao escopada esconde na lista do dono
                 where.append('(ma.excluido IS NULL OR ma.excluido = 0)')
         if favorito is not None:
-            if monitoramento_id is not None:
-                # marcacao escopada vence; sem marcacao, cai no global
-                where.append('COALESCE(ma.favorito, a.favorito) = ?')
-            else:
-                where.append('a.favorito = ?')
+            # escopado: marcacao do monitoramento vence; sem ela, cai no global
+            where.append(f'{favorito_expr} = ?')
             params.append(1 if favorito else 0)
         if site:
             where.append('a.site = ?')
@@ -431,8 +440,12 @@ class OfferStore:
             params.append(monitoramento_id)
         where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
 
-        # coluna e direcao vem das whitelists _SORT_FIELDS/_DIRECTIONS, nunca do usuario
-        order_col = self._SORT_FIELDS[sort]
+        # coluna e direcao vem das whitelists _SORT_FIELDS/_DIRECTIONS (ou das
+        # expressoes escopadas acima), nunca do usuario
+        order_col = {
+            'favorito': favorito_expr,
+            'excluido_em': excluido_em_expr,
+        }.get(sort, self._SORT_FIELDS[sort])
         order_dir = self._DIRECTIONS[direction]
         order_sql = f"{order_col} {order_dir}"
         if sort in self._SORT_VAZIOS_NO_FIM:
@@ -474,8 +487,11 @@ class OfferStore:
 
             rows = conn.execute(
                 f"""
-                SELECT a.id, a.link, a.titulo, a.site, a.imagem, a.favorito,
-                       a.primeira_vez, a.ultimo_visto, a.excluido, a.excluido_em,
+                SELECT a.id, a.link, a.titulo, a.site, a.imagem,
+                       {favorito_expr} AS favorito,
+                       a.primeira_vez, a.ultimo_visto,
+                       {excluido_expr} AS excluido,
+                       {excluido_em_expr} AS excluido_em,
                        of.preco AS preco_atual, of.localizacao, of.uf,
                        of.cidade, of.bairro, of.data_leilao
                 {base_join}
