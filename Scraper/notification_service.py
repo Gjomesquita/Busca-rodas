@@ -118,9 +118,14 @@ class NotificationService:
         Excluidos da aba Ofertas, onde o anuncio que voltou esta visivel
         (o deep-link por verificacao listaria so descobridora=1, que o
         reaparecido nao e).
+
+        tipo='queda_preco' (B-029): ver _enviar_quedas_preco.
         """
         if not new_offers:
             return
+
+        if tipo == 'queda_preco':
+            return self._enviar_quedas_preco(new_offers, titulo_monitoramento, monitoramento_id)
 
         count = len(new_offers)
         if tipo == 'reaparecido':
@@ -172,4 +177,41 @@ class NotificationService:
                 data["monitoramento_titulo"] = titulo_monitoramento
         
         self.send_notification(title, body, data)
+
+    @staticmethod
+    def _formatar_reais(valor: Any) -> str:
+        """R$ no formato brasileiro (R$ 1.234,56); sem valor -> 'sem preço'."""
+        if not isinstance(valor, (int, float)) or isinstance(valor, bool):
+            return 'sem preço'
+        texto = f"{valor:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
+        return f"R$ {texto}"
+
+    def _enviar_quedas_preco(self, quedas: List[Dict[str, Any]],
+                             titulo_monitoramento: Optional[str] = None,
+                             monitoramento_id: Optional[int] = None):
+        """B-029: push proprio de queda de preco de um Monitoramento.
+
+        Copy "📉 N queda(s) de preço em '<titulo>'!" e ate 3 linhas
+        "• <titulo> - R$ antes → R$ depois". Deep-link: a lista do proprio
+        Monitoramento, onde o preco atual ja aparece.
+        """
+        count = len(quedas)
+        if titulo_monitoramento:
+            title = f"📉 {count} queda(s) de preço em '{titulo_monitoramento}'!"
+        else:
+            title = f"📉 {count} queda(s) de preço!"
+        linhas = [
+            f"• {q.get('titulo', 'N/A')} - {self._formatar_reais(q.get('preco_anterior'))}"
+            f" → {self._formatar_reais(q.get('preco'))}"
+            for q in quedas[:3]
+        ]
+        if count > 3:
+            linhas.append(f"... e mais {count - 3} queda(s)")
+        data = {"type": "price_drop", "count": count, "offers": quedas[:5]}
+        if monitoramento_id is not None:
+            data["url"] = f"/?tab=monitoramentos&monitoramento={monitoramento_id}"
+            data["monitoramento_id"] = monitoramento_id
+            if titulo_monitoramento:
+                data["monitoramento_titulo"] = titulo_monitoramento
+        self.send_notification(title, "\n".join(linhas), data)
 

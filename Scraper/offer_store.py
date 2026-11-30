@@ -107,20 +107,24 @@ class OfferStore:
 
                 novidades: List[Dict[str, Any]] = []
                 reaparecidos: List[Dict[str, Any]] = []
+                quedas_preco: List[Dict[str, Any]] = []
                 for oferta in ofertas:
-                    novidade, reaparecido = self._gravar_oferta(
+                    novidade, reaparecido, queda = self._gravar_oferta(
                         conn, verificacao_id, monitoramento_id, oferta, agora, primeira_execucao
                     )
                     if novidade is not None:
                         novidades.append(novidade)
                     if reaparecido is not None:
                         reaparecidos.append(reaparecido)
+                    if queda is not None:
+                        quedas_preco.append(queda)
 
                 conn.commit()
                 return {
                     'verificacao_id': verificacao_id,
                     'novidades': novidades,
                     'reaparecidos': reaparecidos,
+                    'quedas_preco': quedas_preco,
                     'primeira_execucao': primeira_execucao,
                 }
             except BaseException:
@@ -159,7 +163,7 @@ class OfferStore:
 
     def _gravar_oferta(self, conn, verificacao_id: int, monitoramento_id: int,
                        oferta: Dict[str, Any], agora: str, primeira_execucao: bool):
-        """Grava a oferta; retorna (novidade|None, reaparecido|None).
+        """Grava a oferta; retorna (novidade|None, reaparecido|None, queda|None).
 
         Deduplicada (docs/DESENHO_DEDUP_OFERTA.md, secao 6):
         - presenca (monitoramento, anuncio): a 1a vez do anuncio NESTE
@@ -173,10 +177,14 @@ class OfferStore:
         B-014/B-021: anuncio excluido cujo link volta na fonte e
         auto-desexcluido — na coluna global (legado) e na marcacao escopada
         do monitoramento da verificacao — e reportado como reaparecido.
+        B-029: queda de preco = preco menor que o ultimo visto POR ESTE
+        monitoramento (presenca.ultimo_preco). Nao vale na entrada, sem
+        preco, em alta, nem quando o anuncio reapareceu nesta verificacao
+        (a reaparicao tem precedencia — um push por anuncio).
         """
         link = normalizar_link(oferta.get('link', ''))
         if not link:
-            return None, None
+            return None, None, None
 
         titulo = oferta.get('titulo', '')
         site = oferta.get('site', '')
@@ -248,11 +256,12 @@ class OfferStore:
 
         # Presenca: o anuncio ja foi visto NESTE monitoramento?
         presenca = conn.execute(
-            'SELECT 1 FROM anuncio_monitoramento'
+            'SELECT ultimo_preco FROM anuncio_monitoramento'
             ' WHERE monitoramento_id = ? AND anuncio_id = ?',
             (monitoramento_id, anuncio_id)
         ).fetchone()
         descobridora = 0
+        queda = None
         if presenca is None:
             # Entrada do anuncio no monitoramento: novidade (exceto na 1a
             # execucao do sistema, que so povoa a base: B-002)
@@ -276,8 +285,21 @@ class OfferStore:
                 )
             )
         else:
+            # B-029: base = ultimo preco que ESTE monitoramento viu
+            anterior = presenca['ultimo_preco']
+            if (reaparecido is None and preco is not None and anterior is not None
+                    and preco < round(anterior, 2)):
+                queda = {
+                    'anuncio_id': anuncio_id,
+                    'link': link,
+                    'titulo': titulo,
+                    'site': site,
+                    'preco': preco,
+                    'preco_anterior': round(anterior, 2),
+                    'localizacao': localizacao,
+                }
             # Ja conhecido aqui: so a presenca avanca. Preco ausente nao
-            # zera a base de comparacao (queda de preco, lote 6).
+            # zera a base de comparacao da queda.
             conn.execute(
                 'UPDATE anuncio_monitoramento'
                 ' SET ultima_vez = ?, ultimo_preco = COALESCE(?, ultimo_preco)'
@@ -299,8 +321,9 @@ class OfferStore:
                 'localizacao': localizacao,
             }
         # return unificado: uma oferta pode ser novidade E reaparecido ao
-        # mesmo tempo (m2 nunca viu o anuncio que estava excluido em m2)
-        return novidade, reaparecido
+        # mesmo tempo (m2 nunca viu o anuncio que estava excluido em m2);
+        # queda so existe para anuncio ja presente e nao reaparecido.
+        return novidade, reaparecido, queda
 
     # ------------------------------------------------------------------
     # B-003 — listagem paginada de anuncios
