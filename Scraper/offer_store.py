@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import db
+from localizacao import limpar_texto, normalizar_localizacao, normalizar_uf
 
 _lock = threading.Lock()
 
@@ -162,6 +163,12 @@ class OfferStore:
                 preco = float(preco)
             except (TypeError, ValueError):
                 preco = None
+        # Defensivo: a coleta ja entrega limpo (localizacao.py); aqui garante
+        # que nenhum caminho grave data relativa colada ou UF invalida.
+        localizacao = normalizar_localizacao(oferta.get('localizacao'))
+        uf = normalizar_uf(oferta.get('uf'))
+        cidade = limpar_texto(oferta.get('cidade'))
+        bairro = limpar_texto(oferta.get('bairro'))
 
         row = conn.execute(
             'SELECT id, excluido FROM anuncio WHERE link = ?', (link,)
@@ -205,7 +212,7 @@ class OfferStore:
                     'titulo': titulo,
                     'site': site,
                     'preco': preco,
-                    'localizacao': oferta.get('localizacao'),
+                    'localizacao': localizacao,
                 }
             # B-021 — des-exclusao escopada no monitoramento da verificacao
             marcacao = conn.execute(
@@ -226,7 +233,7 @@ class OfferStore:
                         'titulo': titulo,
                         'site': site,
                         'preco': preco,
-                        'localizacao': oferta.get('localizacao'),
+                        'localizacao': localizacao,
                     }
             conn.execute(
                 'UPDATE anuncio SET ultimo_visto = ?, titulo = ?, imagem = COALESCE(?, imagem)'
@@ -236,12 +243,12 @@ class OfferStore:
 
         conn.execute(
             'INSERT OR IGNORE INTO oferta'
-            ' (anuncio_id, verificacao_id, preco, localizacao, uf, detalhes,'
-            '  data_leilao, descobridora, capturada_em)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ' (anuncio_id, verificacao_id, preco, localizacao, uf, cidade, bairro,'
+            '  detalhes, data_leilao, descobridora, capturada_em)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (
                 anuncio_id, verificacao_id, preco,
-                oferta.get('localizacao'), oferta.get('uf'),
+                localizacao, uf, cidade, bairro,
                 json.dumps(oferta.get('detalhes'), ensure_ascii=False) if oferta.get('detalhes') else None,
                 oferta.get('data_leilao'),
                 descobridora, agora,
@@ -256,7 +263,7 @@ class OfferStore:
                 'titulo': titulo,
                 'site': site,
                 'preco': preco,
-                'localizacao': oferta.get('localizacao'),
+                'localizacao': localizacao,
             }
         # return unificado: uma oferta pode ser novidade E reaparecido ao
         # mesmo tempo (m2 nunca viu o anuncio que estava excluido em m2)
@@ -411,7 +418,7 @@ class OfferStore:
                 SELECT a.id, a.link, a.titulo, a.site, a.imagem, a.favorito,
                        a.primeira_vez, a.ultimo_visto, a.excluido, a.excluido_em,
                        of.preco AS preco_atual, of.localizacao, of.uf,
-                       of.data_leilao
+                       of.cidade, of.bairro, of.data_leilao
                 {base_join}
                 {where_sql}
                 ORDER BY {order_col} {order_dir}, a.id DESC
@@ -454,6 +461,8 @@ class OfferStore:
             'preco_atual': r['preco_atual'],
             'localizacao': r['localizacao'],
             'uf': r['uf'],
+            'cidade': r['cidade'],
+            'bairro': r['bairro'],
             'data_leilao': r['data_leilao'],
         }
 
@@ -553,7 +562,7 @@ class OfferStore:
         try:
             rows = conn.execute(
                 """
-                SELECT of.preco, of.localizacao, of.uf, of.data_leilao,
+                SELECT of.preco, of.localizacao, of.uf, of.cidade, of.bairro, of.data_leilao,
                        of.capturada_em, a.id AS anuncio_id, a.link, a.titulo,
                        a.site, a.imagem, a.favorito
                 FROM oferta of
@@ -578,6 +587,8 @@ class OfferStore:
             'preco': r['preco'],
             'localizacao': r['localizacao'],
             'uf': r['uf'],
+            'cidade': r['cidade'],
+            'bairro': r['bairro'],
             'data_leilao': r['data_leilao'],
             'capturada_em': r['capturada_em'],
         }
@@ -669,7 +680,7 @@ class OfferStore:
 
             rows = conn.execute(
                 """
-                SELECT of.preco, of.localizacao, of.uf, of.data_leilao,
+                SELECT of.preco, of.localizacao, of.uf, of.cidade, of.bairro, of.data_leilao,
                        of.capturada_em, v.id AS verificacao_id,
                        a.id AS anuncio_id, a.link, a.titulo, a.site, a.imagem, a.favorito
                 FROM oferta of

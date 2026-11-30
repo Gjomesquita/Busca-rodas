@@ -6,6 +6,7 @@ import random
 from .pattern_manager import PatternManager
 from typing import Dict, List, Any
 from .info_extract_helper import InfoExtractHelper
+from localizacao import enriquecer_localizacao
 
 
 class AdaptiveScraper:
@@ -91,14 +92,20 @@ class AdaptiveScraper:
             return results
         
         containers = soup.select(container_selector)
-        
+
         for i, container in enumerate(containers):
             info = self.infoExtractHelper._extract_info(container, pattern)
+            # _extract_info devolve None quando um card quebra a extracao:
+            # descarta so o card, nao o site inteiro
+            if not info:
+                continue
             info['site'] = site_name
             info['modelo'] = model
-            if info:
-                results.append(info)
+            results.append(info)
 
+        # Localizacao limpa + cidade/bairro/UF (OLX: payload interno da
+        # pagina; ML: estado por extenso). Nunca derruba a coleta.
+        enriquecer_localizacao(results, html, pattern.get("location_format"))
         return results
 
     def _save_debug_html(self, site_name: str, html: str):
