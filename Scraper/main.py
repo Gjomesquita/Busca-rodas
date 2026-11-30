@@ -3,9 +3,10 @@ import json
 import os
 from typing import Dict, Any, List
 from engines.adaptive_scraper import AdaptiveScraper
+from offer_store import OfferStore
 from engines.pattern_manager import PatternManager
 
-async def main():
+async def main(origem: str = 'manual'):
     os.makedirs('results', exist_ok=True)
     os.makedirs('config', exist_ok=True)
     os.makedirs('debug', exist_ok=True)
@@ -27,6 +28,20 @@ async def main():
         all_results.extend(site_results)
     
     save_results(all_results)
+    
+    # Dup-write (S8): SQLite e a fonte da aba Ofertas; JSON mantido por
+    # retrocompatibilidade ate validacao completa.
+    # Grava somente quando executado como CLI — via API, api.py grava
+    # (evita dupla gravacao da mesma verificacao).
+    if os.getenv('SCRAPER_CLI_RUN') == '1':
+        try:
+            resumo = OfferStore().registrar_verificacao(all_results, origem=origem)
+            print(f"Verificacao {resumo['verificacao_id']} persistida:"
+                  f" {len(resumo['novidades'])} novidade(s),"
+                  f" primeira_execucao={resumo['primeira_execucao']}")
+        except Exception as store_error:
+            # Falha de DB nao derruba a verificacao (B-001)
+            print(f"Erro ao persistir verificacao no SQLite: {store_error}")
     
     print(f"Buscas concluídas!")
 

@@ -3,6 +3,7 @@ import FilterBar from './components/FilterBar';
 import ResultsGrid from './components/ResultsGrid';
 import ParametersForm from './components/ParametersForm';
 import NotificationSettings from './components/NotificationSettings';
+import OffersTable from './components/OffersTable';
 import { filterAndSortResults } from './utils/formatters';
 import './App.css';
 
@@ -12,6 +13,8 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState([]);
   const [activeTab, setActiveTab] = useState('search');
+  const [verificacaoDeepLink, setVerificacaoDeepLink] = useState(null);
+  const [excluidosDeepLink, setExcluidosDeepLink] = useState(false);
   const [filters, setFilters] = useState({
     search: '',
     site: '',
@@ -50,6 +53,19 @@ function App() {
 
   React.useEffect(() => {
     loadAndSetResults();
+
+    // Deep-link da notificacao (B-006): /?tab=ofertas&verificacao=X
+    const params = new URLSearchParams(window.location.search);
+    const verificacao = params.get('verificacao');
+    const excluidos = params.get('excluidos');
+    if (params.get('tab') === 'ofertas' && verificacao) {
+      setActiveTab('ofertas');
+      setVerificacaoDeepLink(Number(verificacao));
+    } else if (params.get('tab') === 'ofertas' && excluidos) {
+      // Push de reaparicao (B-014/QA#1): abre o modo Excluidos
+      setActiveTab('ofertas');
+      setExcluidosDeepLink(true);
+    }
   }, []);
 
   const filteredResults = useMemo(() => {
@@ -89,6 +105,12 @@ function App() {
           >
             🔔 Notificações
           </button>
+          <button 
+            className={`tab-button ${activeTab === 'ofertas' ? 'active' : ''}`}
+            onClick={() => { setActiveTab('ofertas'); setVerificacaoDeepLink(null); setExcluidosDeepLink(false); }}
+          >
+            📋 Ofertas
+          </button>
         </div>
         {activeTab === 'search' && (
           loading ? (
@@ -123,6 +145,19 @@ function App() {
             
             <ResultsGrid results={filteredResults} loading={loading} />
           </>
+        )}
+
+        {activeTab === 'ofertas' && (
+          <section>
+            <OffersTable
+              verificacaoId={verificacaoDeepLink}
+              excluidosInicial={excluidosDeepLink}
+              onLimparFiltro={() => {
+                setVerificacaoDeepLink(null);
+                window.history.replaceState({}, '', window.location.pathname);
+              }}
+            />
+          </section>
         )}
 
         {activeTab === 'settings' && (

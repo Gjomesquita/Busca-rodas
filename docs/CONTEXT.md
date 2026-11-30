@@ -9,12 +9,28 @@ Bem motorizado terrestre com rodas, categorizado em segmentos suportados pelas f
 _Avoid_: Automóvel (moto não é automóvel)
 
 **Anúncio (Listing)**:
-Uma publicação original no site de origem. Tem identidade estável (link permanente), título, fotos e descrição. Persiste ao longo do tempo independente de quantas vezes o sistema o encontra.
+Uma publicação original no site de origem. Tem identidade estável (link permanente), título, fotos e descrição. Persiste ao longo do tempo independente de quantas vezes o sistema o encontra. O mesmo Anúncio pode gerar várias Ofertas ao longo do tempo (inclusive com preços diferentes — mudança de preço não cria novo Anúncio).
 _Avoid_: Oferta (é um conceito distinto — veja abaixo)
 
 **Oferta (Offer)**:
-Uma fotografia temporal de um Anúncio capturada em uma execução de scraping. Tem timestamp, preço naquele instante e detalhes. Cada execução gera zero ou N ofertas por anúncio. Uma oferta sempre referencia um anúncio (pelo link/hash).
+Uma fotografia temporal de um Anúncio capturada em uma Verificação. Tem timestamp, preço naquele instante e detalhes. Cada Verificação gera zero ou N ofertas por anúncio. Uma oferta sempre referencia um anúncio (pelo link).
 _Avoid_: Resultado, anúncio
+
+**Verificação (Check Run)**:
+Uma execução do scraper — manual ou agendada — identificada por id único e data/hora. Toda Oferta é capturada em exatamente uma Verificação; é a Verificação que detecta e recebe as Novidades.
+_Avoid_: Busca, run, job, scrape
+
+**Favorito**:
+Marcação do usuário sobre um Anúncio (não sobre uma Oferta) para acompanhamento prioritário. Um Anúncio favoritado mantém a marcação mesmo se as suas Ofertas mudarem de preço ou o Anúncio desaparecer das fontes (caso em que a tabela o mostra com "visto pela última vez").
+_Avoid_: Saved, bookmark, like
+
+**Exclusão (Excluded)**:
+Marcação manual do usuário sobre um Anúncio indicando que ele foi fechado na fonte. Estado mutável: se a fonte publicar o mesmo link de novo, a exclusão é desfeita automaticamente (reaparição, B-014) e o Anúncio volta visível. Não altera o histórico (Ofertas e Verificações intocadas). Diferente de Favorito (independem um do outro) e de Vista (leitura).
+_Avoid_: Deletada, apagada, bloqueada, removida
+
+**Vista (Seen)**:
+Estado de leitura, pelo usuário, das Novidades de uma Verificação. Marcar como vista não altera o histórico (a Oferta continua com a Verificação descobridora original); afeta apenas o que o deep-link da notificação mostra na próxima vez — só Novidades não vistas reaparecem.
+_Avoid_: Lida, consumida, limpa
 
 **Fonte (Source)**:
 Canal de origem dos anúncios. Cada fonte tem comportamento, estrutura e regras próprias.

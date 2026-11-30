@@ -25,6 +25,7 @@ JSON files (persistência)
 - ❓ **Flutter vs React + Android nativo?** O usuário quer explorar antes de decidir. Pendente de uma definição mais clara do produto.
 - ❓ **Backend como API mínima vs scraping no dispositivo?** Anti-bot robusto (curl_cffi) exige servidor. Scraping no dispositivo não consegue impersonar TLS fingerprint.
 - ❓ **Persistência em JSON é suficiente?** O usuário aprecia a legibilidade do JSON. Alternativas: SQLite (embarcado), PostgreSQL (servidor), ou manter JSON.
+  - _Nota 2026-10-21_: a aba Ofertas (histórico persistente) será implementada com **SQLite** — ver `docs/DESENHO_ABA_OFERTAS.md`. A questão ampla de persistência do restante do sistema segue em aberto.
 
 ---
 
@@ -142,8 +143,45 @@ Aguardando reflexão mais profunda do usuário. Recomendação inicial: **Cenár
 
 ---
 
+## 6. 🧹 Normalização de Localização (backlog)
+
+**Origem**: sessão de grill (design da aba Ofertas, 2026-10-21).
+
+**Problema**: o scraper salva `localizacao` como texto sujo — ex. `"Vila Velha, ItapuãHoje, 19:48"` — com o texto do card ("Hoje, 19:48") colado ao local. Não há UF separado.
+
+**Tarefa**: extrair/normalizar a localização no backend ao gravar a Oferta no SQLite:
+- Colunas próprias `cidade` e `uf`
+- Separar o lixo do card (ex. "Hoje, 19:48") do texto de localização real
+- Usado pelo filtro de localização da tabela Ofertas (requisito: "localização (estado UF pelo menos)")
+- Fontes de leilão/revenda têm formatos diferentes — tratar por fonte
+
+**Questão em aberto**: derivar UF via tabela estática cidade→UF (cobertura limitada, mas zero dependência) ou extrair da fonte quando o campo existir?
+
+---
+
+## 7. 🔍 Detecção automática de anúncios fechados (backlog)
+
+**Origem**: desenho da exclusão de ofertas (`docs/DESENHO_EXCLUSAO_OFERTAS.md` §8, 2026-11-05).
+
+**Problema**: anúncios fechados continuam na aba Ofertas; e há anúncios ativos cujo `ultimo_visto` não atualiza (o scraper coleta só a página 1 de cada busca, sem paginação; site inteiro pode falhar silenciosamente). Ausência na verificação é evidência fraca de fechamento.
+
+**Tarefa** (abordagem híbrida recomendada):
+- Marcar "suspeitos": anúncios não vistos em N verificações consecutivas **com o site OK** (verificação saudável = HTTP 200 + ≥1 resultado)
+- Botão "Verificar links" sonda os suspeitos diretamente (GET no link; 404/página "removido" = fechado)
+- Usuário confirma com 1 clique (ou auto-exclusão dos 404 inequívocos)
+
+**Dependências**: contagem de verificações consecutivas por anúncio/site; padrões de página "removido" por site; orçamento de requests anti-bot (sonda só suspeitos).
+
+**Questão em aberto**: auto-excluir 404 inequívocos ou sempre pedir confirmação?
+
+**Pré-requisito (decisão do usuário 2026-11-05)**: **coleta paginada** — o scraper hoje coleta só a página 1 de cada busca (`_search_model`, um request sem loop), o que gera falsos "desaparecimentos" (anúncio cai para a página 2 e não é visto). Melhorar para coleta paginada (loop com limit de segurança e detectar fim de paginação por site) diminui a taxa de suspeitos falsos e é pré-requisito para N confiável de "verificações consecutivas sem aparecer".
+
+---
+
 ## Histórico
 
 | Data | Notas |
 |------|-------|
 | 2026-07-07 | Sessão de domain modeling inicial — perguntas abertas registradas |
+| 2026-10-21 | Sessão de grill (aba Ofertas): backlog de normalização de localização/UF (seção 6); SQLite decidido para o histórico de ofertas |
+| 2026-11-05 | Exclusão de ofertas aprovada (`DESENHO_EXCLUSAO_OFERTAS.md`); detecção automática de fechamento virou backlog (seção 7) |
