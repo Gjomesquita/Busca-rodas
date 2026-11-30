@@ -64,7 +64,7 @@ def test_schema_v4_cria_tabelas_e_coluna(tmp_path):
     assert {'monitoramento', 'monitoramento_parametro', 'marca_anuncio'} <= tabelas
     assert 'monitoramento_id' in cols
     assert notnull['monitoramento_id'] == 1          # NOT NULL
-    assert versao == db.SCHEMA_VERSION == 4
+    assert versao == db.SCHEMA_VERSION      # schema atual (>= 4) inclui os Monitoramentos
 
 
 def test_verificacao_exige_monitoramento(tmp_path):
@@ -171,7 +171,7 @@ def test_migracao_pre_v4_arquiva_e_nasce_zerado(tmp_path):
     arq.close()
     assert links == ['https://x.com/a']
 
-    # banco novo: zerado, semeado e ja na v4
+    # banco novo: zerado, semeado e ja na versao atual
     conn = sqlite3.connect(path)
     n_anuncios = conn.execute('SELECT COUNT(*) FROM anuncio').fetchone()[0]
     n_monit = conn.execute('SELECT COUNT(*) FROM monitoramento').fetchone()[0]
@@ -180,7 +180,7 @@ def test_migracao_pre_v4_arquiva_e_nasce_zerado(tmp_path):
     conn.close()
     assert n_anuncios == 0
     assert n_monit == 1
-    assert versao == 4
+    assert versao == db.SCHEMA_VERSION
     assert 'monitoramento_id' in cols
 
 

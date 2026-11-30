@@ -113,6 +113,8 @@ CREATE TABLE IF NOT EXISTS oferta_estado (
     uf             TEXT,
     detalhes       TEXT,              -- JSON canônico (§5)
     data_leilao    TEXT,
+    cidade         TEXT,              -- fora da chave de estado (§5.1); vem com a localização
+    bairro         TEXT,              -- idem
     vigente_desde  TEXT NOT NULL,     -- 1ª verificação (de qualquer Monitoramento) que viu este estado
     visto_ate      TEXT NOT NULL,     -- última verificação que viu este estado
     substituido_em TEXT               -- NULL = estado corrente; senão, quando o próximo estado começou
@@ -276,24 +278,39 @@ entre o banner e a tabela.
    transação.
 3. **Backup não destrutivo**: antes de migrar um banco v4 que já tem verificações,
    `VACUUM INTO '<raiz>-pre-v5.db'` (nunca sobrescreve; varia o sufixo como em
-   `_arquivar_db_legada`). O original continua no lugar.
+   `_arquivar_db_legada`). O original continua no lugar. Banco v4 sem verificações não
+   gera backup.
 4. **`_SCHEMA`** passa a incluir as tabelas e índices do §4. Banco novo nasce v5 direto;
    banco v4 recebe as tabelas via `CREATE ... IF NOT EXISTS` do `executescript`.
-5. **`_migrar_v5`** (só quando `versão < 5`), numa transação `BEGIN IMMEDIATE`:
-   - presença = `SELECT v.monitoramento_id, o.anuncio_id, MIN(o.capturada_em),
+5. **`_migrar_v5`** roda em todo boot, depois das migrações anteriores, numa transação
+   `BEGIN IMMEDIATE` própria (falha = `rollback`: versão e tabelas novas ficam como
+   estavam e o boot seguinte tenta de novo). Quando `versão < 5`:
+   - presença = upsert de `SELECT v.monitoramento_id, o.anuncio_id, MIN(o.capturada_em),
      MAX(o.capturada_em)` de `oferta ⨝ verificacao`, agrupado por par;
-     `ultimo_preco` = preço da oferta mais recente do par;
-   - estado corrente por anúncio = oferta mais recente normalizada (§5), com
-     `visto_ate` = a `capturada_em` dela e `vigente_desde` = início da sequência
-     final de ofertas iguais a ela (calculado em Python; é **só** o estado corrente,
-     sem converter o histórico, conforme D4);
+     `ultimo_preco` = preço **não nulo** mais recente do par;
+   - estado corrente por anúncio = sequência final de ofertas iguais (comparação pela
+     chave do §5.1 com a regra de "UF não observada"), com `vigente_desde` = a mais
+     antiga da sequência e `visto_ate` = a mais recente. É **só** o estado corrente, sem
+     converter o histórico (D4);
    - carimba `version = 5`.
-6. **Reconciliação a cada boot** (barata e idempotente): se
-   `MAX(oferta.capturada_em) > MAX(oferta_estado.visto_ate)`, ou se existe par em
-   `oferta ⨝ verificacao` sem presença, aplica a mesma regra de escrita (§6) às ofertas
-   posteriores. Isso cobre o retorno depois de um rollback para o código v4 (§12).
+6. **Reconciliação a cada boot**: se `MAX(oferta.capturada_em) >
+   MAX(anuncio_monitoramento.ultima_vez)` (checagem barata), roda o mesmo upsert de
+   presença e, para cada anúncio com oferta mais nova que o `visto_ate` do estado
+   corrente, aplica essas ofertas em ordem com a mesma regra de escrita (§6:
+   igual → avança `visto_ate`; diferente → fecha e abre). Cobre o retorno de um rollback
+   para o código v4 (§12) e o período entre o lote 2 e o lote 4, em que a gravação ainda
+   é uma linha de `oferta` por verificação.
 7. Bancos v1–v3 (como o banco do ar hoje) continuam sendo arquivados e nascem **v5**
    direto, sem passar pela v4.
+8. **Código**: `Scraper/db.py` (`_precisa_backup_pre_v5`, `_backup_pre_v5`,
+   `_migrar_v5`, `_precisa_reconciliar`, `_sincronizar_presenca`, `_sincronizar_estados`,
+   `_semear_estado_corrente`) e `Scraper/estado_oferta.py` (normalização, comparação e
+   `aplicar_observacao`, que o lote 4 reutiliza na gravação).
+9. **Medição** (banco v4 montado com os dados reais copiados: 45.133 ofertas, 593
+   anúncios): migração em ~1,9 s; segundo boot em 24 ms; 593 presenças e 593 estados
+   correntes; preço do estado corrente igual ao da oferta mais recente em 593 de 593;
+   nenhuma localização com data colada. Ofertas órfãs (verificação apagada) ficam fora
+   da presença, por não terem Monitoramento.
 
 ## 11. Exclusão de Monitoramento (B-023)
 
@@ -364,9 +381,9 @@ Cada lote termina com `pytest` inteiro verde (suíte atual + testes novos do lot
 | Lote | Commit | Conteúdo | Testes pytest |
 |---|---|---|---|
 | 0 | `fix(coleta): localizacao estruturada (cidade, bairro, UF) e sem data da OLX` | §5.2 — **implementado** | `Scraper/tests/test_localizacao.py` (75 casos: data relativa, UF/estado, payload da OLX, extração OLX/ML, gravação, filtro `uf`, colunas em banco v4) |
-| 1 | `refactor(db): migracoes com versao fixa e legado so abaixo da v4` | `_VERSAO_MONITORAMENTOS = 4` em `_e_db_legada`; `_migrar_v2/v3/v4` carimbam a própria versão; `SCHEMA_VERSION` continua 4 | `test_banco_v4_nao_e_arquivado_quando_schema_sobe` (monkeypatch `SCHEMA_VERSION = 5` sobre banco v4 com dados: nada arquivado, dados presentes); `test_migracoes_carimbam_versao_propria`; testes atuais de arquivamento pré-v4 seguem verdes |
-| 2 | `feat(db): schema v5 com presenca por monitoramento e estados de oferta` | Tabelas e índices do §4; backup `-pre-v5`; `_migrar_v5` (presença + estado corrente); reconciliação no boot; `SCHEMA_VERSION = 5` | `test_migracao_v4_v5_sem_arquivar` (dados v4 preservados, `version == 5`, backup criado); `test_backfill_presenca_pares_e_datas`; `test_backfill_um_estado_corrente_por_anuncio` (com `vigente_desde` da sequência final); `test_migracao_v5_idempotente` (dois boots); `test_banco_novo_nasce_v5`; `test_pre_v4_arquiva_e_nasce_v5`; `test_indice_unico_rejeita_segundo_estado_corrente` |
-| 3 | `feat(ofertas): normalizacao da chave de estado` | `chave_estado` pura (§5.1) | `test_chave_detalhes_ordem_de_chaves`; `test_chave_none_vs_vazio`; `test_chave_preco_float_e_string` (`45000`, `'45000.0'`, `45000.004`); `test_chave_espacos_e_uf_maiuscula`; `test_chave_json_invalido_nao_quebra` |
+| 1 | `refactor(db): migracoes com versao fixa e legado so abaixo da v4` | §10.1–2 — **implementado** | `Scraper/tests/test_db.py`: banco v4 com dados não é arquivado diante do código v5; migrações antigas carimbam 2/3/4; versão maior nunca é rebaixada; bancos v1–v3 seguem arquivados |
+| 2 | `feat(db): schema v5 com presenca por monitoramento e estados de oferta` | §4 e §10 — **implementado** (absorveu o lote 3, que o backfill usa) | `Scraper/tests/test_migracao_v5.py` (12): migração v4→v5 sem arquivar e com backup; presença (pares, datas, último preço não nulo); um estado corrente por anúncio com `vigente_desde` da sequência final; idempotência; falha atômica com nova tentativa; banco novo e v4 vazio sem backup; pré-v4 arquiva e nasce v5; índice único parcial; reconciliação de ofertas novas e de UF ausente |
+| 3 | `feat(ofertas): normalizacao da chave de estado` | §5.1 — **implementado junto com o lote 2** (`Scraper/estado_oferta.py`) | `Scraper/tests/test_estado_oferta.py` (30): ordem de chaves, `None` vs vazio, preço float/string/arredondamento, espaços e UF, data relativa, JSON inválido, cidade/bairro fora da chave, UF ausente não é mudança |
 | 4 | `feat(ofertas): escrita deduplicada com presenca e estado` | `_gravar_oferta` do §6 com `BEGIN IMMEDIATE`; leituras do §9 | `test_verificacoes_iguais_um_estado_uma_entrada` (10 verificações iguais → 1 estado, 1 linha de `oferta` por par); `test_mudanca_preco_fecha_e_abre_estado` (`substituido_em == vigente_desde` do novo; `visto_ate` correto); `test_mesmo_anuncio_dois_monitoramentos` (novidade em ambos, Q8a; 2 presenças; 1 estado); `test_listagem_preco_atual_do_estado_corrente`; `test_painel_n_ofertas_pela_presenca`; `test_um_estado_corrente_sob_concorrencia` (dois **processos** gravando o mesmo link com preços diferentes em M1 e M2 → exatamente 1 corrente); suíte atual (`test_offer_store.py`, `test_monitoramentos.py`, `test_api_monitoramentos.py`, `test_scheduler.py`) **sem alterar asserções** |
 | 5 | `feat(ofertas): cascata de exclusao com presenca e estados preservados` | Garantias do §11 | `test_deletar_m1_preserva_presenca_e_lista_de_m2`; `test_deletar_monitoramento_mantem_estados`; `test_deletar_nao_muda_preco_atual_compartilhado` |
 | 6 | `feat(notificacoes): push de queda de preco por monitoramento` | `quedas_preco` no resumo; `tipo='queda_preco'`; chamada no scheduler | `test_queda_notifica_o_monitoramento_que_viu`; `test_queda_em_m2_na_propria_execucao`; `test_alta_nao_notifica`; `test_entrada_e_primeira_execucao_nao_sao_queda`; `test_reaparecido_tem_precedencia_sobre_queda`; `test_preco_ausente_nao_notifica_nem_zera_base`; `test_queda_respeita_toggle_notificar`; `test_push_queda_copy_e_deep_link` |

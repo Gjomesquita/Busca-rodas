@@ -30,6 +30,8 @@ import sqlite3
 import threading
 from datetime import datetime
 
+import estado_oferta  # modulo local, so stdlib (normalizacao do estado — v5)
+
 _DEFAULT_PATH = os.path.join(os.path.dirname(__file__), 'data', 'ofertas.db')
 _PARAMETERS_PATH = os.path.join(os.path.dirname(__file__), 'config', 'parameters.json')
 
@@ -120,9 +122,48 @@ CREATE INDEX IF NOT EXISTS idx_oferta_capturada   ON oferta(capturada_em DESC);
 CREATE INDEX IF NOT EXISTS idx_anuncio_favorito   ON anuncio(favorito, ultimo_visto DESC);
 CREATE INDEX IF NOT EXISTS idx_verificacao_monitoramento ON verificacao(monitoramento_id);
 CREATE INDEX IF NOT EXISTS idx_marca_anuncio_anuncio ON marca_anuncio(anuncio_id);
+
+-- v5 (docs/DESENHO_DEDUP_OFERTA.md, secao 4) -------------------------
+-- Presenca: o anuncio ja apareceu nas verificacoes DESTE Monitoramento
+-- (projecao da lista, novidade por Monitoramento, contagem do painel).
+CREATE TABLE IF NOT EXISTS anuncio_monitoramento (
+    monitoramento_id INTEGER NOT NULL REFERENCES monitoramento(id) ON DELETE CASCADE,
+    anuncio_id       INTEGER NOT NULL REFERENCES anuncio(id)       ON DELETE CASCADE,
+    primeira_vez     TEXT NOT NULL,   -- 1a verificacao deste Monitoramento que viu o anuncio
+    ultima_vez       TEXT NOT NULL,   -- ultima verificacao deste Monitoramento que viu o anuncio
+    ultimo_preco     REAL,            -- ultimo preco nao nulo visto POR ESTE Monitoramento
+    PRIMARY KEY (monitoramento_id, anuncio_id)
+);
+CREATE INDEX IF NOT EXISTS idx_presenca_anuncio ON anuncio_monitoramento(anuncio_id);
+
+-- Estado da oferta: global por anuncio, uma linha por periodo em que
+-- preco/localizacao/UF/detalhes/data do leilao ficaram iguais. Sem FK
+-- para verificacao: deletar um Monitoramento nao toca em estados (D5).
+CREATE TABLE IF NOT EXISTS oferta_estado (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    anuncio_id     INTEGER NOT NULL REFERENCES anuncio(id) ON DELETE CASCADE,
+    preco          REAL,
+    localizacao    TEXT,
+    uf             TEXT,
+    detalhes       TEXT,              -- JSON canonico (estado_oferta.normalizar_detalhes)
+    data_leilao    TEXT,
+    cidade         TEXT,              -- fora da chave de estado
+    bairro         TEXT,              -- fora da chave de estado
+    vigente_desde  TEXT NOT NULL,     -- 1a verificacao que viu este estado
+    visto_ate      TEXT NOT NULL,     -- ultima verificacao que viu este estado
+    substituido_em TEXT               -- NULL = corrente; senao, quando o proximo comecou
+);
+-- No maximo UM estado corrente por anuncio (garantia no schema)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_oferta_estado_corrente
+    ON oferta_estado(anuncio_id) WHERE substituido_em IS NULL;
+CREATE INDEX IF NOT EXISTS idx_oferta_estado_anuncio
+    ON oferta_estado(anuncio_id, vigente_desde DESC);
 """
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+
+# Versao em que entram presenca + estado da oferta (lote 2 da deduplicacao)
+_VERSAO_DEDUP = 5
 
 # Fronteira do arquivamento (Q10): so bancos ANTERIORES aos Monitoramentos
 # sao arquivados e recriados. Da v4 em diante o banco migra no lugar —
@@ -167,6 +208,8 @@ def init_db(db_path=None, seed_config_path=None):
         banco_novo = True
     else:
         banco_novo = not _tabela_existe(path, 'verificacao')
+        if _precisa_backup_pre_v5(path):
+            _backup_pre_v5(path)
 
     conn = connect(path)
     try:
@@ -190,6 +233,7 @@ def init_db(db_path=None, seed_config_path=None):
         if banco_novo:
             _semear_monitoramento_padrao(conn, seed_config_path)
         conn.commit()
+        _migrar_v5(conn)
     finally:
         conn.close()
 
@@ -381,3 +425,182 @@ def _carimbar_versao(conn, versao):
     uma migracao antiga declarar pronta uma mudanca que ainda nao rodou.
     """
     conn.execute('UPDATE schema_info SET version = ? WHERE version < ?', (versao, versao))
+
+
+# ------------------------------------------------------------------
+# v5 — presenca por Monitoramento + estado da oferta
+# (docs/DESENHO_DEDUP_OFERTA.md, secoes 4 e 10)
+# ------------------------------------------------------------------
+
+def _precisa_backup_pre_v5(path):
+    """Banco v4 COM verificacoes que ainda nao passou pela v5."""
+    if not os.path.exists(path) or not _tabela_existe(path, 'verificacao'):
+        return False
+    if not (_VERSAO_MONITORAMENTOS <= _versao_schema(path) < _VERSAO_DEDUP):
+        return False
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute('SELECT 1 FROM verificacao LIMIT 1').fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _backup_pre_v5(path):
+    """Copia consistente NAO destrutiva antes da migracao v5 (`*-pre-v5.db`).
+
+    O original continua no lugar e e migrado em seguida; o backup e o
+    plano B de rollback (secao 12). Nunca sobrescreve um backup anterior.
+    """
+    raiz, ext = os.path.splitext(path)
+    destino = f'{raiz}-pre-v5{ext}'
+    n = 2
+    while os.path.exists(destino):
+        destino = f'{raiz}-pre-v5-{n}{ext}'
+        n += 1
+    seguro = destino.replace('\\', '/')
+    src = sqlite3.connect(path)
+    try:
+        src.execute(f"VACUUM INTO '{seguro}'")
+    finally:
+        src.close()
+    return destino
+
+
+def _versao_conn(conn):
+    row = conn.execute('SELECT MAX(version) AS v FROM schema_info').fetchone()
+    return row['v'] if row and row['v'] is not None else 1
+
+
+def _migrar_v5(conn):
+    """v4 -> v5 e reconciliacao a cada boot, numa transacao unica.
+
+    Na migracao (versao < 5): semeia a presenca e o estado CORRENTE de cada
+    anuncio a partir das ofertas existentes (D4: sem converter historico)
+    e so entao carimba 5. Em boots seguintes: se ha ofertas gravadas depois
+    da ultima sincronizacao (codigo pre-lote 4, ou rollback para a v4),
+    aplica a mesma regra a elas. Falha = rollback: versao e tabelas novas
+    ficam como estavam e o boot seguinte tenta de novo.
+    """
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        migrando = _versao_conn(conn) < _VERSAO_DEDUP
+        if migrando or _precisa_reconciliar(conn):
+            _sincronizar_presenca(conn)
+            _sincronizar_estados(conn)
+        if migrando:
+            _carimbar_versao(conn, _VERSAO_DEDUP)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _precisa_reconciliar(conn):
+    """Ha oferta mais nova que a ultima presenca sincronizada? (barato)"""
+    row = conn.execute(
+        "SELECT (SELECT MAX(capturada_em) FROM oferta) AS ult_oferta,"
+        " (SELECT MAX(ultima_vez) FROM anuncio_monitoramento) AS ult_presenca"
+    ).fetchone()
+    if row['ult_oferta'] is None:
+        return False
+    return row['ult_presenca'] is None or row['ult_oferta'] > row['ult_presenca']
+
+
+def _sincronizar_presenca(conn):
+    """Upsert da presenca a partir de oferta x verificacao (idempotente).
+
+    ultimo_preco = preco nao nulo mais recente do par; so substitui o
+    gravado quando a observacao e mais nova que a ultima sincronizada.
+    `WHERE true`: exigido pelo SQLite para upsert com INSERT ... SELECT.
+    """
+    conn.execute(
+        """
+        INSERT INTO anuncio_monitoramento
+            (monitoramento_id, anuncio_id, primeira_vez, ultima_vez, ultimo_preco)
+        SELECT v.monitoramento_id, o.anuncio_id,
+               MIN(o.capturada_em), MAX(o.capturada_em),
+               (SELECT o2.preco FROM oferta o2
+                JOIN verificacao v2 ON v2.id = o2.verificacao_id
+                WHERE o2.anuncio_id = o.anuncio_id
+                  AND v2.monitoramento_id = v.monitoramento_id
+                  AND o2.preco IS NOT NULL
+                ORDER BY o2.capturada_em DESC, o2.id DESC LIMIT 1)
+        FROM oferta o
+        JOIN verificacao v ON v.id = o.verificacao_id
+        WHERE true
+        GROUP BY v.monitoramento_id, o.anuncio_id
+        ON CONFLICT (monitoramento_id, anuncio_id) DO UPDATE SET
+            primeira_vez = MIN(anuncio_monitoramento.primeira_vez, excluded.primeira_vez),
+            ultimo_preco = CASE
+                WHEN excluded.ultima_vez > anuncio_monitoramento.ultima_vez
+                THEN COALESCE(excluded.ultimo_preco, anuncio_monitoramento.ultimo_preco)
+                ELSE anuncio_monitoramento.ultimo_preco END,
+            ultima_vez = MAX(anuncio_monitoramento.ultima_vez, excluded.ultima_vez)
+        """
+    )
+
+
+_COLUNAS_OBSERVACAO = ('o.id, o.preco, o.localizacao, o.uf, o.detalhes, o.data_leilao,'
+                       ' o.cidade, o.bairro, o.capturada_em')
+
+
+def _sincronizar_estados(conn):
+    """Estado de cada anuncio com oferta mais nova que o estado gravado.
+
+    Sem estado ainda -> semeia so o CORRENTE (D4). Com estado corrente ->
+    aplica, em ordem, as ofertas posteriores a visto_ate (historico daqui
+    para frente).
+    """
+    pendentes = conn.execute(
+        """
+        SELECT m.anuncio_id, e.visto_ate
+        FROM (SELECT anuncio_id, MAX(capturada_em) AS ultima
+              FROM oferta GROUP BY anuncio_id) m
+        LEFT JOIN oferta_estado e
+               ON e.anuncio_id = m.anuncio_id AND e.substituido_em IS NULL
+        WHERE e.id IS NULL OR e.visto_ate < m.ultima
+        """
+    ).fetchall()
+    for p in pendentes:
+        if p['visto_ate'] is None:
+            _semear_estado_corrente(conn, p['anuncio_id'])
+            continue
+        novas = conn.execute(
+            f'SELECT {_COLUNAS_OBSERVACAO} FROM oferta o'
+            ' WHERE o.anuncio_id = ? AND o.capturada_em > ?'
+            ' ORDER BY o.capturada_em, o.id',
+            (p['anuncio_id'], p['visto_ate'])
+        ).fetchall()
+        for obs in novas:
+            estado_oferta.aplicar_observacao(
+                conn, p['anuncio_id'], estado_oferta.estado_da_oferta(dict(obs)),
+                obs['capturada_em'])
+
+
+def _semear_estado_corrente(conn, anuncio_id):
+    """Estado corrente = sequencia final de ofertas iguais (D4: so ele).
+
+    vigente_desde = 1a oferta da sequencia final; visto_ate = a mais recente;
+    os valores sao dobrados em ordem (UF nao observada herda a anterior).
+    """
+    linhas = conn.execute(
+        f'SELECT {_COLUNAS_OBSERVACAO} FROM oferta o WHERE o.anuncio_id = ?'
+        ' ORDER BY o.capturada_em DESC, o.id DESC',
+        (anuncio_id,)
+    ).fetchall()
+    if not linhas:
+        return
+    observacoes = [(estado_oferta.estado_da_oferta(dict(r)), r['capturada_em']) for r in linhas]
+    mais_recente = observacoes[0][0]
+    inicio = 0
+    while (inicio + 1 < len(observacoes)
+           and estado_oferta.mesmo_estado(mais_recente, observacoes[inicio + 1][0])):
+        inicio += 1
+    sequencia = list(reversed(observacoes[:inicio + 1]))   # da mais antiga a mais nova
+    estado = sequencia[0][0]
+    for obs, _ in sequencia[1:]:
+        estado = estado_oferta.mesclar_observacao(estado, obs)
+    estado_oferta.inserir_estado(conn, anuncio_id, estado,
+                                 vigente_desde=sequencia[0][1], visto_ate=sequencia[-1][1])
