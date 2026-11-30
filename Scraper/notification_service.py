@@ -106,7 +106,9 @@ class NotificationService:
         return summary
     
     def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None,
-                                     tipo: str = 'novidade'):
+                                     tipo: str = 'novidade',
+                                     titulo_monitoramento: Optional[str] = None,
+                                     monitoramento_id: Optional[int] = None):
         """Send notification about new vehicle offers.
 
         verificacao_id vai no payload para o deep-link da aba Ofertas
@@ -123,6 +125,9 @@ class NotificationService:
         count = len(new_offers)
         if tipo == 'reaparecido':
             title = f"🔁 {count} anúncio(s) excluído(s) voltou(aram)!"
+        elif titulo_monitoramento:
+            # B-018: push daquele Monitoramento — copy com o titulo dele
+            title = f"🚗 {count} novidade(s) em '{titulo_monitoramento}'!"
         else:
             title = f"🚗 {count} nova(s) oferta(s) encontrada(s)!"
         
@@ -143,7 +148,16 @@ class NotificationService:
             "count": count,
             "offers": new_offers[:5]  # Include first 5 offers in data
         }
-        if tipo == 'reaparecido':
+        if monitoramento_id is not None:
+            # B-018 (Fase 4): deep-link abre a lista do PROPRIO Monitoramento.
+            # Reaparecido abre direto no modo Excluidos dele (QA #1) — unico
+            # lugar onde o anuncio que voltou fica visivel.
+            data["url"] = f"/?tab=monitoramentos&monitoramento={monitoramento_id}"
+            if tipo == 'reaparecido':
+                data["url"] += "&excluidos=1"
+            if verificacao_id is not None:
+                data["verificacao_id"] = verificacao_id
+        elif tipo == 'reaparecido':
             # QA #1: deep-link abre o modo Excluidos (unico lugar onde o
             # reaparecido fica visivel — listar_anuncios(excluido=True))
             data["url"] = "/?tab=ofertas&excluidos=1"
@@ -151,6 +165,11 @@ class NotificationService:
             # Deep-link: front abre a aba Ofertas filtrada e marca como Vista
             data["verificacao_id"] = verificacao_id
             data["url"] = f"/?tab=ofertas&verificacao={verificacao_id}"
+        if monitoramento_id is not None:
+            # B-018: payload identifica o Monitoramento dono
+            data["monitoramento_id"] = monitoramento_id
+            if titulo_monitoramento:
+                data["monitoramento_titulo"] = titulo_monitoramento
         
         self.send_notification(title, body, data)
 

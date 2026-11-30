@@ -2,6 +2,7 @@
 
 Design: docs/DESENHO_ABA_OFERTAS.md (secao 6).
 """
+import json
 import os
 import sqlite3
 import sys
@@ -67,10 +68,39 @@ def test_fk_rejeita_oferta_sem_anuncio(db_path):
 # Migracao v1 -> v2 (exclusao do anuncio)
 # ------------------------------------------------------------------
 
-def test_migracao_v1_v2_adiciona_colunas(tmp_path):
-    """DB criada no schema v1 (sem colunas de exclusao) migra no init_db."""
+def test_migracao_v1_v4_arquiva_dados(tmp_path):
+    """DB v1 migra no boot: dados sao ARQUIVADOS em copia `*-v2.db` (Q10,
+    desenho Monitoramentos) e o banco novo nasce zerado, semeado."""
     db_path = str(tmp_path / 'old.db')
-    conn = sqlite3.connect(db_path)
+    config = str(tmp_path / 'parameters.json')
+    with open(config, 'w', encoding='utf-8') as f:
+        json.dump([], f)
+    _criar_db_v1(db_path)
+
+    db.init_db(db_path, seed_config_path=config)  # migra no boot
+    conn = db.connect(db_path)
+    colunas_anuncio = {r['name'] for r in conn.execute('PRAGMA table_info(anuncio)').fetchall()}
+    colunas_verificacao = {r['name'] for r in conn.execute('PRAGMA table_info(verificacao)').fetchall()}
+    versao = conn.execute('SELECT version FROM schema_info').fetchone()['version']
+    n_anuncios = conn.execute('SELECT COUNT(*) AS n FROM anuncio').fetchone()['n']
+    n_monit = conn.execute('SELECT COUNT(*) AS n FROM monitoramento').fetchone()['n']
+    conn.close()
+
+    assert {'excluido', 'excluido_em'} <= colunas_anuncio
+    assert 'monitoramento_id' in colunas_verificacao
+    assert versao == db.SCHEMA_VERSION
+    assert n_anuncios == 0             # banco novo nasce zerado (Q10)
+    assert n_monit == 1                # seed do monitoramento padrao
+
+    # dados v1 preservados fora do ar
+    arq = sqlite3.connect(str(tmp_path / 'old-v2.db'))
+    links = [r[0] for r in arq.execute('SELECT link FROM anuncio')]
+    arq.close()
+    assert links == ['https://x.com/a']
+
+
+def _criar_db_v1(path):
+    conn = sqlite3.connect(path)
     conn.executescript("""
         CREATE TABLE verificacao (
             id INTEGER PRIMARY KEY AUTOINCREMENT, iniciada_em TEXT NOT NULL,
@@ -94,17 +124,6 @@ def test_migracao_v1_v2_adiciona_colunas(tmp_path):
     """)
     conn.commit()
     conn.close()
-
-    db.init_db(db_path)  # migra no boot
-    conn = db.connect(db_path)
-    colunas = {r['name'] for r in conn.execute('PRAGMA table_info(anuncio)').fetchall()}
-    versao = conn.execute('SELECT version FROM schema_info').fetchone()['version']
-    dados = conn.execute('SELECT link FROM anuncio WHERE excluido = 0').fetchall()
-    conn.close()
-
-    assert {'excluido', 'excluido_em'} <= colunas
-    assert versao == db.SCHEMA_VERSION
-    assert len(dados) == 1          # dados existentes preservados, excluido=0
 
 
 def test_init_db_v2_e_idempotente(db_path):

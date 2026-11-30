@@ -1,18 +1,18 @@
 from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.triggers.cron import CronTrigger
 import asyncio
 import os
 import json
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 
-from main import main as run_scrape
 from notification_service import NotificationService
 from difference_detector import DifferenceDetector
 from offer_store import OfferStore
+from engines.adaptive_scraper import AdaptiveScraper
+from engines.pattern_manager import PatternManager
+from scheduler import get_monitoramento_scheduler, FONTES
 
 app = FastAPI(title="Vehicle Scraper API")
 
@@ -28,13 +28,13 @@ app.add_middleware(
 BASE_DIR = os.path.dirname(__file__)
 RESULTS_PATH = os.path.join(BASE_DIR, 'results', 'resultados.json')
 PARAMETERS_PATH = os.path.join(BASE_DIR, 'config', 'parameters.json')
-CRON_CONFIG_PATH = os.path.join(BASE_DIR, 'cron_config.json')
-
 # Initialize services
 notification_service = NotificationService()
 difference_detector = DifferenceDetector()
 offer_store = OfferStore()
-scheduler = AsyncIOScheduler()
+# Scheduler multi-monitoramento (Fase 2): 1 job por Monitoramento Ativo,
+# fonte da verdade = tabela monitoramento (aposenta cron_config.json).
+monitoramento_scheduler = get_monitoramento_scheduler()
 
 # Global state
 is_scraping = False
@@ -46,80 +46,93 @@ def health() -> Dict[str, str]:
 	return {"status": "ok"}
 
 
-async def _run_scrape_job(from_cron: bool = False) -> None:
-	global is_scraping, last_scrape_time
-	
-	if is_scraping:
-		print("Scrape job already running, skipping...")
-		return
-	
-	is_scraping = True
-	last_scrape_time = datetime.now()
-	
-	try:
-		print(f"Starting scheduled scrape at {last_scrape_time}")
-		
-		# Load current results for comparison
-		current_results = []
-		if os.path.exists(RESULTS_PATH):
-			with open(RESULTS_PATH, 'r', encoding='utf-8') as f:
-				current_results = json.load(f)
-		
-		# Run the scrape
-		await run_scrape()
-		
-		# Load new results
-		new_results = []
-		if os.path.exists(RESULTS_PATH):
-			with open(RESULTS_PATH, 'r', encoding='utf-8') as f:
-				new_results = json.load(f)
-		
-		# Persistir verificacao + ofertas no SQLite (B-001/B-002) e detectar novidades
-		# (main.py so grava quando roda como CLI; via API quem grava e aqui)
-		try:
-			resumo = offer_store.registrar_verificacao(new_results, origem='cron' if from_cron else 'manual')
-		except Exception as store_error:
-			# Falha de DB nao derruba a verificacao (B-001)
-			print(f"Erro ao persistir verificacao no SQLite: {store_error}")
-			resumo = None
+# ------------------------------------------------------------------
+# Busca Avulsa (B-025) — busca na hora, NAO grava nada
+# ------------------------------------------------------------------
 
-		# Retrocompat: detector segue para stats de execucao (desenho, Risco 2)
-		new_offers = difference_detector.detect_new_offers(new_results)
+def _parametros_salvos() -> List[Dict[str, Any]]:
+    """Parametros salvos (retrocompat: frontend atual chama /scrape sem corpo)."""
+    try:
+        with open(PARAMETERS_PATH, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="parameters.json not found")
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
-		if resumo and resumo.get('novidades'):
-			novidades = resumo['novidades']
-			print(f"Found {len(novidades)} new offers (verificacao {resumo['verificacao_id']}), sending notifications...")
-			try:
-				notification_service.send_new_offers_notification(
-					novidades, verificacao_id=resumo['verificacao_id']
-				)
-			except Exception as notify_error:
-				print(f"Erro ao notificar novidades: {notify_error}")
-		else:
-			print("No new offers found")
 
-		# B-014: anuncios excluidos que reapareceram na fonte — notificacao
-		# decidida pelo usuario (2026-11-05 §7b): quer saber que voltou.
-		if resumo and resumo.get('reaparecidos'):
-			reaparecidos = resumo['reaparecidos']
-			print(f"{len(reaparecidos)} anuncio(s) excluido(s) reapareceram, notifying...")
-			try:
-				notification_service.send_new_offers_notification(
-					reaparecidos, tipo='reaparecido'
-				)
-			except Exception as notify_error:
-				print(f"Erro ao notificar reaparecidos: {notify_error}")
-
-	except Exception as error:
-		print(f"Scheduled scrape job failed: {error}")
-	finally:
-		is_scraping = False
+def _validar_parametros_avulso(parametros: Any) -> List[Dict[str, Any]]:
+    """B-025: parametros digitados na hora — cada bloco exige `modelo`."""
+    if not isinstance(parametros, list) or not parametros:
+        raise HTTPException(status_code=400,
+                            detail="'parametros' deve ser uma lista nao vazia")
+    for p in parametros:
+        if not isinstance(p, dict) or not str(p.get('modelo') or '').strip():
+            raise HTTPException(status_code=400,
+                                detail="cada parametro exige 'modelo' nao vazio")
+        for campo in ('preco_min', 'preco_max', 'ano_min', 'ano_max'):
+            valor = p.get(campo)
+            if valor is None:
+                continue
+            if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+                raise HTTPException(status_code=400,
+                                    detail=f"'{campo}' deve ser numerico")
+    return parametros
 
 
 @app.post("/scrape")
-async def trigger_scrape() -> Dict[str, str]:
-	await _run_scrape_job()
-	return {"status": "finished"}
+async def scrape_avulso(payload: Optional[Dict[str, Any]] = None):
+    """Busca Avulsa (B-025): parâmetros digitados na hora, NAO grava nada.
+
+    Sem persistencia (nem SQLite, nem resultados.json) e sem notificacao —
+    os resultados vao na propria resposta e vivem so na sessao. O lock por
+    Fonte (B-027) vale aqui tambem: a busca avulsa nao bate junto com as
+    execucoes agendadas no mesmo site.
+    """
+    global is_scraping, last_scrape_time
+
+    if is_scraping:
+        raise HTTPException(status_code=409,
+                            detail="ja existe uma busca em andamento")
+
+    if payload and 'parametros' in payload:
+        parametros = _validar_parametros_avulso(payload.get('parametros'))
+    elif not payload:
+        # Frontend atual (a aba nova so chega na Fase 4) chama POST /scrape
+        # sem corpo: usa os parametros salvos e CONTINUA sem gravar nada.
+        parametros = _validar_parametros_avulso(_parametros_salvos())
+    else:
+        raise HTTPException(status_code=400, detail="'parametros' e obrigatorio")
+
+    sites_disponiveis = PatternManager().get_all_sites()
+    fontes = payload.get('fontes') if payload else None
+    if fontes is None:
+        fontes = sites_disponiveis
+    else:
+        if (not isinstance(fontes, list) or not fontes
+                or not all(isinstance(f, str) for f in fontes)):
+            raise HTTPException(status_code=400,
+                                detail="'fontes' deve ser uma lista de nomes de sites")
+        desconhecidas = [f for f in fontes if f not in sites_disponiveis]
+        if desconhecidas:
+            raise HTTPException(status_code=400,
+                                detail=f"fontes desconhecidas: {desconhecidas}")
+
+    scraper = AdaptiveScraper()
+    resultados: List[Dict[str, Any]] = []
+    is_scraping = True
+    last_scrape_time = datetime.now()
+    try:
+        for fonte in fontes:
+            try:
+                async with FONTES.get(fonte):
+                    ofertas = await scraper.scrape_site(fonte, parametros)
+                resultados.extend(ofertas)
+            except Exception as fonte_error:
+                print(f"Busca avulsa: falha na fonte {fonte}: {fonte_error}")
+    finally:
+        is_scraping = False
+    return JSONResponse(content=resultados, media_type="application/json")
 
 
 @app.get("/results")
@@ -199,6 +212,19 @@ async def test_notifications():
 
 
 # Ofertas endpoints (design: docs/DESENHO_ABA_OFERTAS.md)
+def _listar_ofertas_response(**kwargs):
+    """Corpo comum de /ofertas e /monitoramentos/{id}/ofertas (B-020)."""
+    try:
+        return offer_store.listar_anuncios(**kwargs)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+
 @app.get("/ofertas/sites")
 async def ofertas_sites():
 	"""Sites distintos com anuncios — alimenta o dropdown de filtro de site."""
@@ -227,17 +253,12 @@ async def listar_ofertas(
 
     B-013: excluido=None (default) lista so ativos; true lista so os excluidos.
     """
-    try:
-        return offer_store.listar_anuncios(
-            page=page, size=size, sort=sort, direction=dir,
-            favorito=favorito, site=site, uf=uf,
-            preco_min=preco_min, preco_max=preco_max,
-            localizacao=localizacao, q=q, excluido=excluido,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-    except Exception as error:
-        raise HTTPException(status_code=500, detail=str(error))
+    return _listar_ofertas_response(
+        page=page, size=size, sort=sort, direction=dir,
+        favorito=favorito, site=site, uf=uf,
+        preco_min=preco_min, preco_max=preco_max,
+        localizacao=localizacao, q=q, excluido=excluido,
+    )
 
 
 @app.get("/ofertas/excluidos")
@@ -331,91 +352,239 @@ async def marcar_todas_vistas():
 		raise HTTPException(status_code=500, detail=str(error))
 
 
-# Cron scheduling endpoints
-def _load_cron_config() -> Dict[str, Any]:
-	"""Load persisted cron configuration (survives container restarts)"""
-	try:
-		if os.path.exists(CRON_CONFIG_PATH):
-			with open(CRON_CONFIG_PATH, 'r', encoding='utf-8') as f:
-				return json.load(f)
-	except Exception as error:
-		print(f"Error loading cron config: {error}")
-	return {}
+# ------------------------------------------------------------------
+# Monitoramentos (Fase 3 — desenho docs/DESENHO_MONITORAMENTOS.md §5)
+# ------------------------------------------------------------------
+
+def _proximas_execucoes() -> Dict[str, Optional[str]]:
+    """Proximo disparo por job (id `monitoramento-{id}`), via scheduler."""
+    return {str(job.id): str(job.next_run_time)
+            for job in monitoramento_scheduler.jobs()}
 
 
-def _save_cron_config(cron_expression: str) -> None:
-	"""Persist cron configuration to disk"""
-	try:
-		with open(CRON_CONFIG_PATH, 'w', encoding='utf-8') as f:
-			json.dump({"enabled": True, "cron": cron_expression}, f, ensure_ascii=False, indent=2)
-	except Exception as error:
-		print(f"Error saving cron config: {error}")
+def _obter_monitoramento_ou_404(monitoramento_id: int) -> Dict[str, Any]:
+    try:
+        return offer_store.obter_monitoramento(monitoramento_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
 
 
-def _start_scheduler(cron_expression: str) -> None:
-	"""(Re)configure the scheduler with the given cron expression and start it"""
-	if scheduler.running:
-		scheduler.shutdown()
-
-	scheduler.configure(timezone='America/Sao_Paulo')
-	scheduler.add_job(
-		_run_scrape_job,
-		CronTrigger.from_crontab(cron_expression),
-		kwargs={'from_cron': True},
-		id='scrape_job',
-		name='Automatic Vehicle Scraping',
-		replace_existing=True
-	)
-	scheduler.start()
-
-
-@app.post("/cron/start")
-async def start_cron_schedule(schedule: Dict[str, Any]):
-	"""Start cron scheduling for automatic scraping"""
-	try:
-		# Configure new scheduler
-		cron_expression = schedule.get('cron', '0 */2 * * *')  # Default: every 2 hours
-		_start_scheduler(cron_expression)
-
-		# Persist so the schedule is restored automatically after a restart
-		_save_cron_config(cron_expression)
-		print(f"Cron schedule started ({cron_expression}) and persisted to cron_config.json")
-
-		return {"status": "started", "schedule": cron_expression}
-	except Exception as error:
-		raise HTTPException(status_code=500, detail=str(error))
+@app.get("/monitoramentos")
+async def listar_monitoramentos_endpoint():
+    """Painel (B-016/B-024): estado, proxima execucao, badge e contagens."""
+    contagens = offer_store.resumo_monitoramentos()
+    proximas = _proximas_execucoes()
+    items = []
+    for mon in offer_store.listar_monitoramentos():
+        resumo = contagens.get(mon['id'], {})
+        items.append({
+            **mon,
+            'n_ofertas': resumo.get('n_ofertas', 0),
+            'n_novidades': resumo.get('n_novidades', 0),
+            'proxima_execucao': proximas.get(f'monitoramento-{mon["id"]}'),
+        })
+    return {"monitoramentos": items, "total": len(items)}
 
 
-@app.post("/cron/stop")
-async def stop_cron_schedule():
-	"""Stop cron scheduling"""
-	try:
-		if scheduler.running:
-			scheduler.shutdown()
+@app.post("/monitoramentos")
+async def criar_monitoramento_endpoint(payload: Dict[str, Any]):
+    """B-016: cria o Monitoramento (nasce Ativo) e ja agenda o job."""
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="corpo deve ser um objeto")
+    titulo = payload.get('titulo')
+    frequencia = payload.get('frequencia')
+    if not isinstance(titulo, str) or not titulo.strip():
+        raise HTTPException(status_code=400, detail="'titulo' obrigatorio")
+    if not isinstance(frequencia, str):
+        raise HTTPException(status_code=400,
+                            detail="'frequencia' obrigatoria (preset 30m|1h|2h|6h|12h|diario)")
+    notificar = payload.get('notificar', True)
+    if not isinstance(notificar, bool):
+        raise HTTPException(status_code=400, detail="'notificar' deve ser boolean")
+    parametros = payload.get('parametros') or []
+    if not isinstance(parametros, list):
+        raise HTTPException(status_code=400, detail="'parametros' deve ser uma lista")
+    try:
+        monitoramento_id = offer_store.criar_monitoramento(
+            titulo, frequencia, parametros,
+            notificar=notificar, hora_diario=payload.get('hora_diario'))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    mon = _obter_monitoramento_ou_404(monitoramento_id)
+    return {**mon, 'job_id': monitoramento_scheduler.agendar(mon)}
 
-		# Remove persisted config so a restart does not re-schedule
-		if os.path.exists(CRON_CONFIG_PATH):
-			os.remove(CRON_CONFIG_PATH)
-		print("Cron schedule stopped and cron_config.json removed")
 
-		return {"status": "stopped"}
-	except Exception as error:
-		raise HTTPException(status_code=500, detail=str(error))
+@app.get("/monitoramentos/{monitoramento_id}")
+async def obter_monitoramento_endpoint(monitoramento_id: int):
+    """Um Monitoramento com parametros, contagens e proxima execucao."""
+    mon = _obter_monitoramento_ou_404(monitoramento_id)
+    resumo = offer_store.resumo_monitoramentos().get(monitoramento_id, {})
+    return {
+        **mon,
+        'parametros': offer_store.listar_parametros(monitoramento_id),
+        'n_ofertas': resumo.get('n_ofertas', 0),
+        'n_novidades': resumo.get('n_novidades', 0),
+        'proxima_execucao': _proximas_execucoes().get(
+            f'monitoramento-{monitoramento_id}'),
+    }
 
 
+@app.patch("/monitoramentos/{monitoramento_id}")
+async def editar_monitoramento(monitoramento_id: int, payload: Dict[str, Any]):
+    """B-017: edita titulo/parametros/frequencia/notificar e re-agenda na hora."""
+    if not isinstance(payload, dict) or not payload:
+        raise HTTPException(status_code=400, detail="corpo vazio")
+    for campo in ('titulo', 'frequencia', 'hora_diario'):
+        if campo in payload and payload[campo] is not None \
+                and not isinstance(payload[campo], str):
+            raise HTTPException(status_code=400, detail=f"'{campo}' deve ser texto")
+    if 'notificar' in payload and not isinstance(payload['notificar'], bool):
+        raise HTTPException(status_code=400, detail="'notificar' deve ser boolean")
+    if 'parametros' in payload and not isinstance(payload['parametros'], list):
+        raise HTTPException(status_code=400, detail="'parametros' deve ser uma lista")
+    try:
+        mon = offer_store.atualizar_monitoramento(
+            monitoramento_id,
+            titulo=payload.get('titulo'),
+            frequencia=payload.get('frequencia'),
+            hora_diario=payload.get('hora_diario'),
+            notificar=payload.get('notificar'),
+            parametros=payload.get('parametros'),
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    return {**mon, 'job_id': monitoramento_scheduler.reagendar(monitoramento_id)}
+
+
+@app.post("/monitoramentos/{monitoramento_id}/estado")
+async def alternar_estado_monitoramento(monitoramento_id: int, payload: Dict[str, Any]):
+    """B-022: ativo executa; pausado interrompe (retomavel); arquivado sem agendar."""
+    estado = payload.get('estado') if isinstance(payload, dict) else None
+    try:
+        offer_store.alternar_estado_monitoramento(monitoramento_id, estado)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    return {
+        "status": "ok",
+        "id": monitoramento_id,
+        "estado": estado,
+        "job_id": monitoramento_scheduler.reagendar(monitoramento_id),
+    }
+
+
+@app.delete("/monitoramentos/{monitoramento_id}")
+async def deletar_monitoramento_endpoint(monitoramento_id: int):
+    """B-023: DESTRUTIVO — verificacoes, ofertas e marcacoes do dono somem."""
+    try:
+        offer_store.deletar_monitoramento(monitoramento_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    monitoramento_scheduler.remover(monitoramento_id)
+    return {"status": "deletado", "id": monitoramento_id}
+
+
+@app.get("/monitoramentos/{monitoramento_id}/ofertas")
+async def ofertas_do_monitoramento(
+    monitoramento_id: int,
+    page: int = 1,
+    size: int = 50,
+    sort: str = 'ultimo_visto',
+    dir: str = 'desc',
+    favorito: Optional[bool] = None,
+    site: Optional[str] = None,
+    uf: Optional[str] = None,
+    preco_min: Optional[float] = None,
+    preco_max: Optional[float] = None,
+    localizacao: Optional[str] = None,
+    q: Optional[str] = None,
+    excluido: Optional[bool] = None,
+):
+    """B-020: a lista do monitoramento — mesmos filtros da /ofertas, escopo do dono."""
+    return _listar_ofertas_response(
+        page=page, size=size, sort=sort, direction=dir,
+        favorito=favorito, site=site, uf=uf,
+        preco_min=preco_min, preco_max=preco_max,
+        localizacao=localizacao, q=q, excluido=excluido,
+        monitoramento_id=monitoramento_id,
+    )
+
+
+@app.get("/monitoramentos/{monitoramento_id}/novidades")
+async def novidades_do_monitoramento(monitoramento_id: int, page: int = 1, size: int = 50):
+    """B-010 no escopo: novidades nao vistas do dono (badge do banner)."""
+    try:
+        return offer_store.novidades_nao_vistas(page=page, size=size,
+                                                monitoramento_id=monitoramento_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/monitoramentos/{monitoramento_id}/vista-todas")
+async def marcar_vistas_do_monitoramento(monitoramento_id: int):
+    """B-011 no escopo: marca todas as novidades nao vistas do dono."""
+    try:
+        marcadas = offer_store.marcar_todas_vistas(monitoramento_id=monitoramento_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+    return {"status": "ok", "marcadas": marcadas}
+
+
+def _marcacao_escopada(monitoramento_id: int, payload: Dict[str, Any], campo: str):
+    """B-021: marca favorito/excluido no escopo (monitoramento, anuncio)."""
+    anuncio_id = payload.get('anuncio_id')
+    estado = payload.get(campo)
+    if not isinstance(anuncio_id, int) or isinstance(anuncio_id, bool):
+        raise HTTPException(status_code=400, detail="'anuncio_id' deve ser inteiro")
+    if not isinstance(estado, bool):
+        raise HTTPException(status_code=400, detail=f"'{campo}' deve ser boolean")
+    try:
+        if campo == 'favorito':
+            offer_store.alternar_favorito(anuncio_id, estado,
+                                          monitoramento_id=monitoramento_id)
+        else:
+            offer_store.alternar_exclusao(anuncio_id, estado,
+                                          monitoramento_id=monitoramento_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+    return {"status": "ok", "anuncio_id": anuncio_id, campo: estado}
+
+
+@app.post("/monitoramentos/{monitoramento_id}/favorito")
+async def favorito_no_monitoramento(monitoramento_id: int, payload: Dict[str, Any]):
+    """B-021: favorito escopado (corpo: anuncio_id + favorito)."""
+    return _marcacao_escopada(monitoramento_id, payload, 'favorito')
+
+
+@app.post("/monitoramentos/{monitoramento_id}/exclusao")
+async def exclusao_no_monitoramento(monitoramento_id: int, payload: Dict[str, Any]):
+    """B-021: exclusao escopada (corpo: anuncio_id + excluido)."""
+    return _marcacao_escopada(monitoramento_id, payload, 'excluido')
+
+
+# Scheduler multi-monitoramento (Fase 2 — aposenta /cron/start e
+# /cron/stop do cron global: a frequencia vive no Monitoramento).
 @app.get("/cron/status")
 async def get_cron_status():
-	"""Get cron scheduling status"""
-	jobs = []
-	if scheduler.running:
-		jobs = [{"id": job.id, "name": job.name, "next_run": str(job.next_run_time)} for job in scheduler.get_jobs()]
-
+	"""Visao do scheduler multi-monitoramento (jobs por Monitoramento)."""
+	jobs = [{"id": job.id, "name": job.name, "next_run": str(job.next_run_time)}
+		for job in monitoramento_scheduler.jobs()]
 	return {
-		"running": scheduler.running,
+		"running": monitoramento_scheduler.rodando,
 		"jobs": jobs,
 		"is_scraping": is_scraping,
 		"last_scrape": last_scrape_time.isoformat() if last_scrape_time else None
 	}
+
 
 
 # Statistics endpoints
@@ -472,15 +641,12 @@ async def startup_event():
 	print("Difference detector initialized")
 	print("Scheduler initialized")
 
-	# Restore persisted cron schedule after a container restart
-	cron_config = _load_cron_config()
-	if cron_config.get('enabled'):
-		try:
-			cron_expression = cron_config.get('cron', '0 */2 * * *')
-			_start_scheduler(cron_expression)
-			print(f"Cron schedule restored from cron_config.json ({cron_expression})")
-		except Exception as error:
-			print(f"Failed to restore cron schedule: {error}")
+		# Restore: jobs por Monitoramento a partir do banco (Fase 2)
+	try:
+		monitoramento_scheduler.start()
+		monitoramento_scheduler.restaurar()
+	except Exception as error:
+		print(f"Falha ao restaurar jobs de monitoramentos: {error}")
 
 
 # Shutdown event
@@ -488,6 +654,5 @@ async def startup_event():
 async def shutdown_event():
 	"""Cleanup on shutdown"""
 	print("Shutting down Vehicle Scraper API...")
-	if scheduler.running:
-		scheduler.shutdown()
+	monitoramento_scheduler.shutdown()
 	print("Scheduler stopped")
