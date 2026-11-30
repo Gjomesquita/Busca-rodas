@@ -324,6 +324,12 @@
   width: 64px;
 }
 
+.offers-table .col-uf {
+  width: 48px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .offers-table .col-thumb img {
   width: 56px;
   height: 42px;
@@ -575,3 +581,96 @@
 .monitoramento-form-campos input[type="time"] { padding: 6px 8px; min-width: 220px; }
 .monitoramento-form-campos .monitoramento-form-check { flex-direction: row; align-items: center; gap: 6px; }
 .params-editor .btn { margin-top: 8px; }
+
+/* ===== Filtro de localidade (checkboxes de regiões e estados) ===== */
+.filtro-localidade {
+  position: relative;
+}
+
+.filtro-localidade-botao {
+  padding: 8px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filtro-localidade-botao.ativo {
+  border-color: #667eea;
+  background: #eef0ff;
+  font-weight: 600;
+}
+
+.filtro-localidade-painel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  padding: 12px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+}
+
+.filtro-localidade-grupos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.filtro-localidade-grupo {
+  border: 1px solid #e5e5e5;
+  border-radius: 6px;
+  padding: 6px 10px 8px;
+  margin: 0;
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.filtro-localidade-grupo legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.filtro-localidade-grupo label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filtro-localidade-nome {
+  color: #777;
+  font-size: 0.75rem;
+}
+
+.filtro-localidade-acoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.filtro-localidade-acoes button {
+  padding: 6px 12px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.filtro-localidade-acoes button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

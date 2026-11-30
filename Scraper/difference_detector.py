@@ -36,12 +36,14 @@ class DifferenceDetector:
     
     def _create_offer_hash(self, offer: Dict[str, Any]) -> str:
         """Create a unique hash for an offer based on key fields"""
+        # `or ''`: a chave pode existir com valor None (ex.: localizacao
+        # vazia apos a limpeza da coleta) e o join exige strings
         key_fields = [
-            offer.get('titulo', ''),
-            offer.get('link', ''),
-            offer.get('site', ''),
+            offer.get('titulo') or '',
+            offer.get('link') or '',
+            offer.get('site') or '',
             str(offer.get('preco', 0)),
-            offer.get('localizacao', '')
+            offer.get('localizacao') or ''
         ]
         hash_string = '|'.join(key_fields)
         return hashlib.md5(hash_string.encode('utf-8')).hexdigest()

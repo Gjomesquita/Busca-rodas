@@ -7,12 +7,13 @@
         "container": "section.olx-adcard",
         "title": "h2, h3, [class*='title'], [data-testid*='title']",
         "price": "[class*='price'], [data-testid*='price'], .price",
-        "location": "[class*='location'], [data-testid*='location'], .location",
+        "location": ".olx-adcard__location, [data-testid*='location'], [class*='location']",
         "link": "a[href]",
         "image": "img[src]",
         "details": "[class*='detail'], [class*='info']",
         "detail_items": "div, span, p"
       },
+      "location_format": "olx",
       "variables_template": "{marca}/{modelo_path}",
       "query_template": "ps={preco_min}&pe={preco_max}&rs={ano_min}&re={ano_max}"
     },
@@ -31,6 +32,7 @@
         "km": ".poly-attributes_list__item:contains('Km')",
         "year": ".poly-attributes_list__item:contains('ano'), .poly-attributes_list__item:contains('20')"
       },
+      "location_format": "cidade_estado",
       "variables_template": "{marca}/{modelo}/_PriceRange_{preco_min}-{preco_max}",
       "query_template": ""
     },
@@ -78,7 +80,7 @@
         "container": ".mx-auto",
         "title": "div[style*='text-align: justify']",
         "price": ".my-auto h4",
-        "location": "div[style*='text-align: justify']",
+        "location": "",
         "link": "a[href*='/item/'][href*='/detalhes']",
         "image": "a[style*='background: url']",
         "status": ".label_lote"

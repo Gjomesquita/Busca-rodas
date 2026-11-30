@@ -7,6 +7,9 @@ export const SORT_OPTIONS = [
   { value: 'preco', label: 'Preço' },
   { value: 'titulo', label: 'Título' },
   { value: 'site', label: 'Site' },
+  { value: 'regiao', label: 'Região' },
+  { value: 'uf', label: 'Estado' },
+  { value: 'cidade', label: 'Cidade' },
 ];
 
 /**
