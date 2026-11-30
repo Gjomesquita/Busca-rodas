@@ -22,9 +22,13 @@ from localizacao import (
     enriquecer_localizacao,
     list_id_do_link,
     locais_olx,
+    REGIOES,
+    UFS,
     normalizar_localizacao,
+    normalizar_regiao,
     normalizar_uf,
     parse_cidade_estado,
+    regiao_da_uf,
     separar_data_relativa,
     uf_de_estado,
 )
@@ -371,3 +375,122 @@ def test_ordenacao_por_cidade_e_uf_escopada_no_monitoramento(store):
     res = store.listar_anuncios(sort='uf', direction='asc', monitoramento_id=mid)
     assert [i['uf'] for i in res['items']] == ['PE', 'SP', None]
     assert res['total'] == 3
+
+
+
+# ------------------------------------------------------------------
+# Regiao do Brasil (derivada da UF) e filtros por estado/regiao
+# ------------------------------------------------------------------
+
+def test_regioes_cobrem_as_27_ufs_sem_repetir():
+    todas = [uf for ufs in REGIOES.values() for uf in ufs]
+    assert len(todas) == 27
+    assert set(todas) == UFS
+
+
+@pytest.mark.parametrize('uf, regiao', [
+    ('SP', 'Sudeste'), ('rj', 'Sudeste'), ('ES', 'Sudeste'), ('MG', 'Sudeste'),
+    ('PR', 'Sul'), ('RS', 'Sul'), ('SC', 'Sul'),
+    ('DF', 'Centro-Oeste'), ('GO', 'Centro-Oeste'), ('MT', 'Centro-Oeste'), ('MS', 'Centro-Oeste'),
+    ('BA', 'Nordeste'), ('PE', 'Nordeste'), ('MA', 'Nordeste'),
+    ('AM', 'Norte'), ('PA', 'Norte'), ('TO', 'Norte'),
+    ('XX', None), (None, None), ('', None),
+])
+def test_regiao_da_uf(uf, regiao):
+    assert regiao_da_uf(uf) == regiao
+
+
+@pytest.mark.parametrize('entrada, esperado', [
+    ('Sudeste', 'Sudeste'), ('sudeste', 'Sudeste'), (' SUL ', 'Sul'),
+    ('centro-oeste', 'Centro-Oeste'), ('Centro Oeste', 'Centro-Oeste'),
+    ('Nordeste', 'Nordeste'), ('norte', 'Norte'),
+    ('Sudoeste', None), ('', None), (None, None),
+])
+def test_normalizar_regiao(entrada, esperado):
+    assert normalizar_regiao(entrada) == esperado
+
+
+@pytest.fixture
+def store_regioes(store):
+    store.registrar_verificacao([
+        _oferta('sp', cidade='Campinas', uf='SP'),
+        _oferta('rj', cidade='Niterói', uf='RJ'),
+        _oferta('pr', cidade='Curitiba', uf='PR'),
+        _oferta('go', cidade='Goiânia', uf='GO'),
+        _oferta('ba', cidade='Salvador', uf='BA'),
+        _oferta('sem', localizacao='Descricao sem cidade'),
+    ])
+    return store
+
+
+def test_listagem_traz_regiao(store_regioes):
+    itens = {i['titulo']: i for i in store_regioes.listar_anuncios()['items']}
+    assert itens['sp']['regiao'] == 'Sudeste'
+    assert itens['go']['regiao'] == 'Centro-Oeste'
+    assert itens['sem']['regiao'] is None
+
+
+def test_filtro_por_regiao(store_regioes):
+    titulos = lambda **f: sorted(i['titulo'] for i in store_regioes.listar_anuncios(**f)['items'])
+    assert titulos(regiao='Sudeste') == ['rj', 'sp']
+    assert titulos(regiao='sul') == ['pr']
+    assert titulos(regiao='centro-oeste') == ['go']
+    assert titulos(regiao='Norte') == []
+
+
+def test_filtro_por_estado_e_combinado_com_regiao(store_regioes):
+    titulos = lambda **f: sorted(i['titulo'] for i in store_regioes.listar_anuncios(**f)['items'])
+    assert titulos(uf='rj') == ['rj']
+    assert titulos(uf='RJ', regiao='Sudeste') == ['rj']
+    assert titulos(uf='RJ', regiao='Sul') == []     # combinacao sem resultado
+
+
+@pytest.mark.parametrize('filtro', [{'uf': 'XX'}, {'uf': 'Sao Paulo'}, {'regiao': 'Sudoeste'}])
+def test_filtro_invalido_e_erro(store_regioes, filtro):
+    with pytest.raises(ValueError):
+        store_regioes.listar_anuncios(**filtro)
+
+
+def test_ordenacao_por_regiao_vazios_no_fim(store_regioes):
+    def ordem(direcao):
+        return [(i['regiao'], i['uf']) for i in
+                store_regioes.listar_anuncios(sort='regiao', direction=direcao)['items']]
+    assert ordem('asc') == [('Centro-Oeste', 'GO'), ('Nordeste', 'BA'), ('Sudeste', 'RJ'),
+                            ('Sudeste', 'SP'), ('Sul', 'PR'), (None, None)]
+    assert ordem('desc') == [('Sul', 'PR'), ('Sudeste', 'RJ'), ('Sudeste', 'SP'),
+                             ('Nordeste', 'BA'), ('Centro-Oeste', 'GO'), (None, None)]
+
+
+def test_novidade_traz_regiao(store):
+    store.registrar_verificacao([_oferta('a')])
+    res = store.registrar_verificacao([_oferta('b', uf='PE', cidade='Recife')])
+    [nov] = store.ofertas_da_verificacao(res['verificacao_id'])
+    assert nov['regiao'] == 'Nordeste'
+
+
+def test_filtro_varios_estados(store_regioes):
+    titulos = lambda **f: sorted(i['titulo'] for i in store_regioes.listar_anuncios(**f)['items'])
+    assert titulos(uf='SP,RJ') == ['rj', 'sp']
+    assert titulos(uf=['sp', 'ba']) == ['ba', 'sp']
+    assert titulos(uf=' SP , , PR ') == ['pr', 'sp']     # espacos e vazios ignorados
+    assert titulos(uf='SP,SP') == ['sp']                 # repetido nao duplica
+
+
+def test_filtro_varias_regioes(store_regioes):
+    titulos = lambda **f: sorted(i['titulo'] for i in store_regioes.listar_anuncios(**f)['items'])
+    assert titulos(regiao='Sul,Sudeste') == ['pr', 'rj', 'sp']
+    assert titulos(regiao=['nordeste', 'centro-oeste']) == ['ba', 'go']
+
+
+def test_filtro_lista_com_valor_invalido_e_erro(store_regioes):
+    with pytest.raises(ValueError, match='XX'):
+        store_regioes.listar_anuncios(uf='SP,XX')
+    with pytest.raises(ValueError, match='Sudoeste'):
+        store_regioes.listar_anuncios(regiao='Sul,Sudoeste')
+
+
+def test_filtro_lista_vazia_nao_filtra(store_regioes):
+    total = store_regioes.listar_anuncios()['total']
+    assert store_regioes.listar_anuncios(uf='')['total'] == total
+    assert store_regioes.listar_anuncios(uf=',')['total'] == total
+    assert store_regioes.listar_anuncios(regiao=[])['total'] == total

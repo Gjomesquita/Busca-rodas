@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { listarSites, SORT_OPTIONS } from '../services/offersService';
+import { NOMES_UF, regiaoDaUf } from '../utils/localidades';
+import FiltroLocalidade from './FiltroLocalidade';
 import {
   listarOfertasDoMonitoramento,
   novidadesDoMonitoramento,
@@ -56,11 +58,15 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
     preco_min: '',
     preco_max: '',
     localizacao: '',
+    ufs: [],          // estados marcados no filtro de localidade (vazio = todos)
     sort: 'ultimo_visto',
     dir: 'desc',
     excluido: false
   });
   const [page, setPage] = useState(1);
+  // Lista de UFs vira texto para o array de dependencias (nova lista com o
+  // mesmo conteudo nao dispara outra carga)
+  const ufsChave = filtros.ufs.join(',');
   // Contador discreto de excluidos — banner de descoberta (desenho §5.4)
   const [contagemExcluidos, setContagemExcluidos] = useState(0);
   // Debounce dos filtros textuais/numericos: evita request a cada tecla
@@ -129,6 +135,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
         dir: filtros.dir,
         favorito: filtros.favorito === '' ? undefined : filtros.favorito === 'true',
         site: filtros.site || undefined,
+        uf: filtros.ufs.length ? filtros.ufs.join(',') : undefined,
         preco_min: debounced.preco_min === '' ? undefined : debounced.preco_min,
         preco_max: debounced.preco_max === '' ? undefined : debounced.preco_max,
         localizacao: debounced.localizacao || undefined,
@@ -151,7 +158,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
   useEffect(() => {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monitoramentoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, filtros.excluido, debounced]);
+  }, [monitoramentoId, page, filtros.sort, filtros.dir, filtros.favorito, filtros.site, ufsChave, filtros.excluido, debounced]);
 
   // B-011 no escopo: abrir a lista do Monitoramento marca as novidades dele como
   // Vistas — dispara quando a primeira carga termina (loading false). Recargas
@@ -214,8 +221,9 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
     setPage(1);
   };
 
+
   const temFiltrosAtivos = useMemo(
-    () => filtros.q || filtros.site || filtros.localizacao ||
+    () => filtros.q || filtros.site || filtros.localizacao || filtros.ufs.length > 0 ||
       filtros.preco_min !== '' || filtros.preco_max !== '' || filtros.favorito !== '' ||
       filtros.excluido,
     [filtros]
@@ -312,10 +320,14 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
               <option key={s} value={s}>{s}</option>
             ))}
           </select>
+          <FiltroLocalidade
+            ufs={filtros.ufs}
+            onChange={(ufs) => setFiltro('ufs', ufs)}
+          />
           <input
             type="search"
             className="offers-input-localizacao"
-            placeholder="📍 Localização..."
+            placeholder="📍 Cidade ou bairro..."
             value={filtros.localizacao}
             onChange={(e) => setFiltro('localizacao', e.target.value)}
           />
@@ -376,6 +388,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
                 setFiltros({
                   q: '', site: '', favorito: '',
                   preco_min: '', preco_max: '', localizacao: '',
+                  ufs: [],
                   sort: 'ultimo_visto', dir: 'desc', excluido: false
                 });
                 setDebounced(LIMPAR_DEBOUNCE);
@@ -400,8 +413,9 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
             <th className="th-sort" onClick={() => ordenar('titulo')}>Título {seta('titulo')}</th>
             <th className="th-sort" onClick={() => ordenar('preco')}>Preço {seta('preco')}</th>
             <th className="th-sort" onClick={() => ordenar('site')}>Site {seta('site')}</th>
+            <th className="th-sort" onClick={() => ordenar('regiao')}>Região {seta('regiao')}</th>
+            <th className="th-sort col-uf" onClick={() => ordenar('uf')}>Estado {seta('uf')}</th>
             <th className="th-sort" onClick={() => ordenar('cidade')}>Cidade {seta('cidade')}</th>
-            <th className="th-sort col-uf" onClick={() => ordenar('uf')}>UF {seta('uf')}</th>
             <th className="th-sort" onClick={() => ordenar('primeira_vez')}>Primeira vez {seta('primeira_vez')}</th>
             <th className="th-sort" onClick={() => ordenar('ultimo_visto')}>Última vez {seta('ultimo_visto')}</th>
             <th className="col-acoes"></th>
@@ -410,7 +424,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
         <tbody>
           {items.length === 0 && (
             <tr>
-              <td colSpan={10} className="offers-empty">
+              <td colSpan={11} className="offers-empty">
                 Nenhuma oferta encontrada.
               </td>
             </tr>
@@ -458,10 +472,11 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
                 ) : '—'}
               </td>
               <td>{item.site}</td>
+              <td>{item.regiao || regiaoDaUf(item.uf) || '—'}</td>
+              <td className="col-uf" title={item.uf ? NOMES_UF[item.uf] : ''}>{item.uf || '—'}</td>
               {/* Cidade estruturada (coleta); sem ela (ofertas antigas, fontes sem
                   cidade/UF) cai no texto bruto. Tooltip: localizacao completa. */}
               <td title={item.localizacao || ''}>{truncar(item.cidade || item.localizacao, LIMITE_LOCALIZACAO)}</td>
-              <td className="col-uf">{item.uf || '—'}</td>
               <td>{formatarData(item.primeira_vez ?? item.capturada_em)}</td>
               <td>{formatarData(item.ultimo_visto ?? item.capturada_em)}</td>
               <td className="col-acoes">

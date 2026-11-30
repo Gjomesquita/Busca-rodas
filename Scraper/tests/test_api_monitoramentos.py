@@ -425,3 +425,30 @@ def test_push_deep_link_aponta_para_lista_do_monitoramento():
 
     assert enviados[0][1]['url'] == '/?tab=monitoramentos&monitoramento=3'
     assert enviados[1][1]['url'] == '/?tab=monitoramentos&monitoramento=3&excluidos=1'
+
+
+
+def test_ofertas_filtro_uf_e_regiao_pela_api(cliente):
+    c, store, *_ = cliente
+    m1 = store.criar_monitoramento('M1', '30m')
+    store.registrar_verificacao([
+        dict(_oferta('Sprinter SP', 'https://olx/x/1'), uf='SP', cidade='Campinas'),
+        dict(_oferta('Sprinter PR', 'https://olx/x/2'), uf='PR', cidade='Curitiba'),
+    ], origem='teste', monitoramento_id=m1)
+
+    r = c.get(f'/monitoramentos/{m1}/ofertas', params={'regiao': 'Sudeste'})
+    assert r.status_code == 200
+    assert [i['titulo'] for i in r.json()['items']] == ['Sprinter SP']
+    assert r.json()['items'][0]['regiao'] == 'Sudeste'
+    assert c.get(f'/monitoramentos/{m1}/ofertas', params={'uf': 'pr'}).json()['total'] == 1
+    assert c.get('/ofertas', params={'regiao': 'Sul'}).json()['total'] == 1
+    assert c.get(f'/monitoramentos/{m1}/ofertas',
+                 params={'sort': 'regiao', 'dir': 'asc'}).status_code == 200
+    # valores invalidos: 400 com mensagem, nao lista vazia silenciosa
+    r = c.get(f'/monitoramentos/{m1}/ofertas', params={'regiao': 'Sudoeste'})
+    assert r.status_code == 400 and 'regiao invalida' in r.json()['detail']
+    assert c.get(f'/monitoramentos/{m1}/ofertas', params={'uf': 'XX'}).status_code == 400
+    # varios valores separados por virgula (filtro de checkboxes do front)
+    assert c.get(f'/monitoramentos/{m1}/ofertas', params={'uf': 'SP,PR'}).json()['total'] == 2
+    assert c.get(f'/monitoramentos/{m1}/ofertas',
+                 params={'regiao': 'Sul,Sudeste'}).json()['total'] == 2

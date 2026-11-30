@@ -243,6 +243,7 @@ async def listar_ofertas(
     favorito: Optional[bool] = None,
     site: Optional[str] = None,
     uf: Optional[str] = None,
+    regiao: Optional[str] = None,
     preco_min: Optional[float] = None,
     preco_max: Optional[float] = None,
     localizacao: Optional[str] = None,
@@ -255,7 +256,7 @@ async def listar_ofertas(
     """
     return _listar_ofertas_response(
         page=page, size=size, sort=sort, direction=dir,
-        favorito=favorito, site=site, uf=uf,
+        favorito=favorito, site=site, uf=uf, regiao=regiao,
         preco_min=preco_min, preco_max=preco_max,
         localizacao=localizacao, q=q, excluido=excluido,
     )
@@ -497,6 +498,7 @@ async def ofertas_do_monitoramento(
     favorito: Optional[bool] = None,
     site: Optional[str] = None,
     uf: Optional[str] = None,
+    regiao: Optional[str] = None,
     preco_min: Optional[float] = None,
     preco_max: Optional[float] = None,
     localizacao: Optional[str] = None,
@@ -506,7 +508,7 @@ async def ofertas_do_monitoramento(
     """B-020: a lista do monitoramento — mesmos filtros da /ofertas, escopo do dono."""
     return _listar_ofertas_response(
         page=page, size=size, sort=sort, direction=dir,
-        favorito=favorito, site=site, uf=uf,
+        favorito=favorito, site=site, uf=uf, regiao=regiao,
         preco_min=preco_min, preco_max=preco_max,
         localizacao=localizacao, q=q, excluido=excluido,
         monitoramento_id=monitoramento_id,

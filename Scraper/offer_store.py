@@ -19,9 +19,19 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import db
-from localizacao import limpar_texto, normalizar_localizacao, normalizar_uf
+from localizacao import (REGIOES, limpar_texto, normalizar_localizacao,
+                         normalizar_regiao, normalizar_uf, regiao_da_uf)
 
 _lock = threading.Lock()
+
+# Regiao derivada da UF da oferta (nao e coluna): CASE montado a partir do
+# mapa fixo de localizacao.REGIOES — nunca de entrada do usuario.
+_SQL_REGIAO = (
+    'CASE of.uf '
+    + ' '.join(f"WHEN '{uf}' THEN '{regiao}'"
+               for regiao, ufs in REGIOES.items() for uf in ufs)
+    + ' END'
+)
 
 # Campos de tracking que nao fazem parte da identidade do link
 _TRACKING_PARAMS_PREFIXES = ('utm_', 'fbclid', 'gclid', 'msclkid')
@@ -282,6 +292,7 @@ class OfferStore:
         'localizacao': 'of.localizacao',
         'cidade': 'of.cidade',
         'uf': 'of.uf',
+        'regiao': _SQL_REGIAO,
         'favorito': 'a.favorito',
         'excluido_em': 'a.excluido_em',
     }
@@ -289,7 +300,18 @@ class OfferStore:
     # Colunas em que vazio = "sem dado" (fonte sem cidade/UF, oferta antiga):
     # ficam no FIM nas duas direcoes. Sem isso o ASC do SQLite (NULL primeiro)
     # abre a lista com paginas de "—".
-    _SORT_VAZIOS_NO_FIM = {'cidade', 'uf'}
+    _SORT_VAZIOS_NO_FIM = {'cidade', 'uf', 'regiao'}
+
+    @staticmethod
+    def _lista_filtro(valor: Any) -> List[str]:
+        """'SP,RJ' / ['SP', 'RJ'] / 'SP' -> ['SP', 'RJ']; vazio -> []."""
+        if valor is None:
+            return []
+        itens = valor if isinstance(valor, (list, tuple, set)) else [valor]
+        partes: List[str] = []
+        for item in itens:
+            partes.extend(p.strip() for p in str(item).split(','))
+        return [p for p in partes if p]
 
     @staticmethod
     def _parse_preco(valor: Any, campo: str) -> Optional[float]:
@@ -307,6 +329,7 @@ class OfferStore:
     def listar_anuncios(self, page: int = 1, size: int = 50, sort: str = 'ultimo_visto',
                         direction: str = 'desc', favorito: Optional[bool] = None,
                         site: Optional[str] = None, uf: Optional[str] = None,
+                        regiao: Optional[str] = None,
                         preco_min: Optional[float] = None, preco_max: Optional[float] = None,
                         localizacao: Optional[str] = None,
                         q: Optional[str] = None,
@@ -314,7 +337,11 @@ class OfferStore:
                         monitoramento_id: Optional[int] = None) -> Dict[str, Any]:
         """Pagina de anuncios com preco atual (oferta mais recente).
 
-        Levanta ValueError em sort/direction/preco invalidos (api.py converte em 400).
+        Levanta ValueError em sort/direction/preco/uf/regiao invalidos (api.py
+        converte em 400). `uf` (siglas) e `regiao` (Norte, Nordeste,
+        Centro-Oeste, Sudeste, Sul) filtram pela UF da oferta atual; cada um
+        aceita varios valores (lista ou texto separado por virgula, ex.
+        "SP,RJ") combinados com OU. Informados juntos, valem os dois (E).
         B-013: excluido=None (default) lista so ativos; excluido=True lista
         so os excluidos (modo Restaurar).
         B-020: com monitoramento_id, a lista e a projecao das verificacoes
@@ -356,9 +383,26 @@ class OfferStore:
         if site:
             where.append('a.site = ?')
             params.append(site)
-        if uf:
-            where.append('of.uf = ?')
-            params.append(uf.upper())
+        ufs_filtro = self._lista_filtro(uf)
+        if ufs_filtro:
+            validas = [normalizar_uf(u) for u in ufs_filtro]
+            invalidas = [u for u, v in zip(ufs_filtro, validas) if v is None]
+            if invalidas:
+                raise ValueError(f"uf invalida: {', '.join(invalidas)}")
+            validas = sorted(set(validas))
+            where.append(f"of.uf IN ({', '.join('?' for _ in validas)})")
+            params.extend(validas)
+        regioes_filtro = self._lista_filtro(regiao)
+        if regioes_filtro:
+            nomes = [normalizar_regiao(r) for r in regioes_filtro]
+            invalidas = [r for r, n in zip(regioes_filtro, nomes) if n is None]
+            if invalidas:
+                raise ValueError(
+                    f"regiao invalida: {', '.join(invalidas)} "
+                    f"(regioes: {', '.join(REGIOES)})")
+            ufs_regioes = sorted({u for n in nomes for u in REGIOES[n]})
+            where.append(f"of.uf IN ({', '.join('?' for _ in ufs_regioes)})")
+            params.extend(ufs_regioes)
         if preco_min is not None:
             # IS NOT NULL: oferta sem preco nao satisfaz faixa de preco
             where.append('of.preco IS NOT NULL AND of.preco >= ?')
@@ -384,11 +428,14 @@ class OfferStore:
             params.append(monitoramento_id)
         where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
 
+        # coluna e direcao vem das whitelists _SORT_FIELDS/_DIRECTIONS, nunca do usuario
         order_col = self._SORT_FIELDS[sort]
-        if sort in self._SORT_VAZIOS_NO_FIM:
-            # coluna vinda da whitelist _SORT_FIELDS, nunca do usuario
-            order_col = f"({order_col} IS NULL), {order_col}"
         order_dir = self._DIRECTIONS[direction]
+        order_sql = f"{order_col} {order_dir}"
+        if sort in self._SORT_VAZIOS_NO_FIM:
+            order_sql = f"({order_col} IS NULL), {order_sql}"
+        if sort == 'regiao':
+            order_sql += ', of.uf ASC'   # dentro da regiao, agrupa por estado
 
         scoped_params: List[Any] = []
         # LEFT JOIN: anuncio sem oferta nenhuma (ex.: monitoramento deletado,
@@ -430,7 +477,7 @@ class OfferStore:
                        of.cidade, of.bairro, of.data_leilao
                 {base_join}
                 {where_sql}
-                ORDER BY {order_col} {order_dir}, a.id DESC
+                ORDER BY {order_sql}, a.id DESC
                 LIMIT ? OFFSET ?
                 """,
                 scoped_params + params + [size, (page - 1) * size]
@@ -470,6 +517,7 @@ class OfferStore:
             'preco_atual': r['preco_atual'],
             'localizacao': r['localizacao'],
             'uf': r['uf'],
+            'regiao': regiao_da_uf(r['uf']),
             'cidade': r['cidade'],
             'bairro': r['bairro'],
             'data_leilao': r['data_leilao'],
@@ -596,6 +644,7 @@ class OfferStore:
             'preco': r['preco'],
             'localizacao': r['localizacao'],
             'uf': r['uf'],
+            'regiao': regiao_da_uf(r['uf']),
             'cidade': r['cidade'],
             'bairro': r['bairro'],
             'data_leilao': r['data_leilao'],

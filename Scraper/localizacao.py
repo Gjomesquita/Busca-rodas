@@ -36,6 +36,16 @@ _ESTADOS = {
     'tocantins': 'TO',
 }
 
+# Regioes do Brasil (IBGE). Derivadas da UF: nao sao gravadas no banco.
+REGIOES = {
+    'Norte': ('AC', 'AM', 'AP', 'PA', 'RO', 'RR', 'TO'),
+    'Nordeste': ('AL', 'BA', 'CE', 'MA', 'PB', 'PE', 'PI', 'RN', 'SE'),
+    'Centro-Oeste': ('DF', 'GO', 'MS', 'MT'),
+    'Sudeste': ('ES', 'MG', 'RJ', 'SP'),
+    'Sul': ('PR', 'RS', 'SC'),
+}
+_UF_PARA_REGIAO = {uf: regiao for regiao, ufs in REGIOES.items() for uf in ufs}
+
 _MESES = 'jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez'
 
 # Data relativa da OLX colada no FIM do texto, sem separador antes:
@@ -106,6 +116,24 @@ def uf_de_estado(texto: Any) -> Optional[str]:
     if texto.upper() in UFS and len(texto) == 2:
         return texto.upper()
     return _ESTADOS.get(_chave_nome(texto))
+
+
+def regiao_da_uf(uf: Any) -> Optional[str]:
+    """'SP' -> 'Sudeste'; UF vazia ou invalida -> None."""
+    return _UF_PARA_REGIAO.get(normalizar_uf(uf) or '')
+
+
+def normalizar_regiao(texto: Any) -> Optional[str]:
+    """Nome canonico da regiao: 'sudeste' / 'Centro Oeste' / 'centro-oeste'
+    -> 'Sudeste' / 'Centro-Oeste'. Desconhecida -> None."""
+    texto = limpar_texto(texto)
+    if texto is None:
+        return None
+    chave = _chave_nome(texto).replace('-', ' ')
+    for nome in REGIOES:
+        if _chave_nome(nome).replace('-', ' ') == chave:
+            return nome
+    return None
 
 
 def dividir_cidade_bairro(texto: Any) -> Tuple[Optional[str], Optional[str]]:
