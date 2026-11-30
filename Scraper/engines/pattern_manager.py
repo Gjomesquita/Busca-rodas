@@ -1,4 +1,5 @@
 import json
+import os
 from typing import Dict, Any
 
 class PatternManager:
@@ -7,7 +8,9 @@ class PatternManager:
     
     def _load_patterns(self, file_path: str) -> Dict[str, Any]:
         try:
-            with open(file_path, 'r', encoding='utf-8') as f:
+            config_path = os.path.join(os.path.dirname(__file__), '..', file_path)
+            config_path = os.path.normpath(config_path)
+            with open(config_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except FileNotFoundError:
             return {"sites": {}}

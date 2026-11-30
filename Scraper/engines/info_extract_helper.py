@@ -20,7 +20,6 @@ class InfoExtractHelper:
             return carInfo
                 
         except Exception as e:
-            print(f"Erro ao extrair informações: {str(e)}")
             return None
 
     
@@ -104,19 +103,21 @@ class InfoExtractHelper:
 
     def _extract_image(self, container, pattern: Dict[str, Any]) -> str:
         """Extrai imagem"""
-        selector = pattern["selectors"].get("image", "img[src]")
-        element = container.select_one(selector)
-        imageLink = element['data-src'] if element and element.has_attr('data-src') else element['src'] if element and element.has_attr('src') else ""
-        if (imageLink is None or imageLink == ""):
-            style = element['style']
-            match = re.search(r"url\(['\"]([^'\"]+)['\"]\)", style)
-            return match.group(1) if match else ""
-        return imageLink
+        try:
+            selector = pattern["selectors"].get("image", "img[src]")
+            element = container.select_one(selector)
+            imageLink = element['data-src'] if element and element.has_attr('data-src') else element['src'] if element and element.has_attr('src') else ""
+            if (imageLink is None or imageLink == ""):
+                style = element['style']
+                match = re.search(r"url\(['\"]([^'\"]+)['\"]\)", style)
+                return match.group(1) if match else ""
+            return imageLink
+        except Exception as e:
+            return None
 
     def _extract_with_fallback(self, container, pattern: Dict[str, Any], field: str) -> str:
         """Extrai texto com estratégia de fallback - Versão Melhorada"""
         selectors = pattern["selectors"].get(field, "").split(", ")
-
         for selector in selectors:
             if selector and selector.strip():
                 try:
