@@ -12,15 +12,14 @@ Thread-safety: um lock global protege escritas (cron + FastAPI no mesmo
 processo); leituras usam conexoes curtas.
 """
 
-import json
 import os
 import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import db
-from localizacao import (REGIOES, limpar_texto, normalizar_localizacao,
-                         normalizar_regiao, normalizar_uf, regiao_da_uf)
+import estado_oferta
+from localizacao import REGIOES, normalizar_regiao, normalizar_uf, regiao_da_uf
 
 _lock = threading.Lock()
 
@@ -92,6 +91,11 @@ class OfferStore:
         with _lock:
             conn = db.connect(self.db_path)
             try:
+                # Trava de escrita ANTES de qualquer leitura (presenca/estado):
+                # entre processos (CLI main.py + servico) nada le um estado que
+                # outro esta prestes a fechar. Nao depende do BEGIN implicito
+                # do sqlite3, que muda entre versoes do Python (secao 8).
+                conn.execute('BEGIN IMMEDIATE')
                 monitoramento_id = self._resolver_monitoramento(conn, monitoramento_id)
                 primeira_execucao = self._e_primeira_execucao(conn)
                 cur = conn.execute(
@@ -119,6 +123,9 @@ class OfferStore:
                     'reaparecidos': reaparecidos,
                     'primeira_execucao': primeira_execucao,
                 }
+            except BaseException:
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -154,9 +161,15 @@ class OfferStore:
                        oferta: Dict[str, Any], agora: str, primeira_execucao: bool):
         """Grava a oferta; retorna (novidade|None, reaparecido|None).
 
-        Novidade e POR MONITORAMENTO (Q8a): o link so e descobridora se
-        nenhuma verificacao DESTE monitoramento o viu antes — o mesmo
-        anuncio pode ser novidade em M1 e M2.
+        Deduplicada (docs/DESENHO_DEDUP_OFERTA.md, secao 6):
+        - presenca (monitoramento, anuncio): a 1a vez do anuncio NESTE
+          monitoramento grava a linha de entrada em `oferta` (descobridora,
+          fotografia da descoberta); nas seguintes so avanca ultima_vez e
+          ultimo_preco — nenhuma linha nova em `oferta`.
+        - estado global do anuncio (oferta_estado): igual -> avanca
+          visto_ate; diferente -> fecha o corrente e abre outro.
+        Novidade e POR MONITORAMENTO (Q8a): o mesmo anuncio pode ser
+        novidade em M1 e M2.
         B-014/B-021: anuncio excluido cujo link volta na fonte e
         auto-desexcluido — na coluna global (legado) e na marcacao escopada
         do monitoramento da verificacao — e reportado como reaparecido.
@@ -167,29 +180,21 @@ class OfferStore:
 
         titulo = oferta.get('titulo', '')
         site = oferta.get('site', '')
-        preco = oferta.get('preco')
-        if preco is not None:
-            try:
-                preco = float(preco)
-            except (TypeError, ValueError):
-                preco = None
-        # Defensivo: a coleta ja entrega limpo (localizacao.py); aqui garante
-        # que nenhum caminho grave data relativa colada ou UF invalida.
-        localizacao = normalizar_localizacao(oferta.get('localizacao'))
-        uf = normalizar_uf(oferta.get('uf'))
-        cidade = limpar_texto(oferta.get('cidade'))
-        bairro = limpar_texto(oferta.get('bairro'))
+        # Estado normalizado (estado_oferta.py): preco arredondado, texto
+        # limpo, localizacao sem data relativa colada, UF valida, detalhes
+        # em JSON canonico. Vale para a entrada em `oferta` e para o estado.
+        estado = estado_oferta.estado_da_oferta(oferta)
+        preco = estado['preco']
+        localizacao = estado['localizacao']
 
         row = conn.execute(
             'SELECT id, excluido FROM anuncio WHERE link = ?', (link,)
         ).fetchone()
 
         reaparecido = None
-        descobridora = 0
         if row is None:
-            # Anuncio nunca visto em lugar nenhum — descobridora=1 (exceto
-            # na 1a execucao do sistema, que so povoa a base: B-002)
-            descobridora = 0 if primeira_execucao else 1
+            # Anuncio nunca visto em lugar nenhum (a descobridora sai da
+            # presenca, abaixo, que tambem nao existe)
             cur = conn.execute(
                 'INSERT INTO anuncio (link, titulo, site, imagem, primeira_vez, ultimo_visto)'
                 ' VALUES (?, ?, ?, ?, ?, ?)',
@@ -198,16 +203,6 @@ class OfferStore:
             anuncio_id = cur.lastrowid
         else:
             anuncio_id = row['id']
-            if not primeira_execucao:
-                # Novidade por monitoramento: ja foi visto NESTE escopo?
-                ja_visto_aqui = conn.execute(
-                    'SELECT 1 FROM oferta o'
-                    ' JOIN verificacao v ON v.id = o.verificacao_id'
-                    ' WHERE o.anuncio_id = ? AND v.monitoramento_id = ?'
-                    ' LIMIT 1',
-                    (anuncio_id, monitoramento_id)
-                ).fetchone()
-                descobridora = 0 if ja_visto_aqui else 1
 
             # B-014 — exclusao global (legado, ate a Fase 3 aposentar)
             if row['excluido']:
@@ -251,19 +246,47 @@ class OfferStore:
                 (agora, titulo, oferta.get('imagem'), anuncio_id)
             )
 
-        conn.execute(
-            'INSERT OR IGNORE INTO oferta'
-            ' (anuncio_id, verificacao_id, preco, localizacao, uf, cidade, bairro,'
-            '  detalhes, data_leilao, descobridora, capturada_em)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (
-                anuncio_id, verificacao_id, preco,
-                localizacao, uf, cidade, bairro,
-                json.dumps(oferta.get('detalhes'), ensure_ascii=False) if oferta.get('detalhes') else None,
-                oferta.get('data_leilao'),
-                descobridora, agora,
+        # Presenca: o anuncio ja foi visto NESTE monitoramento?
+        presenca = conn.execute(
+            'SELECT 1 FROM anuncio_monitoramento'
+            ' WHERE monitoramento_id = ? AND anuncio_id = ?',
+            (monitoramento_id, anuncio_id)
+        ).fetchone()
+        descobridora = 0
+        if presenca is None:
+            # Entrada do anuncio no monitoramento: novidade (exceto na 1a
+            # execucao do sistema, que so povoa a base: B-002)
+            descobridora = 0 if primeira_execucao else 1
+            conn.execute(
+                'INSERT INTO anuncio_monitoramento'
+                ' (monitoramento_id, anuncio_id, primeira_vez, ultima_vez, ultimo_preco)'
+                ' VALUES (?, ?, ?, ?, ?)',
+                (monitoramento_id, anuncio_id, agora, agora, preco)
             )
-        )
+            conn.execute(
+                'INSERT OR IGNORE INTO oferta'
+                ' (anuncio_id, verificacao_id, preco, localizacao, uf, cidade, bairro,'
+                '  detalhes, data_leilao, descobridora, capturada_em)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (
+                    anuncio_id, verificacao_id, preco,
+                    localizacao, estado['uf'], estado['cidade'], estado['bairro'],
+                    estado['detalhes'], estado['data_leilao'],
+                    descobridora, agora,
+                )
+            )
+        else:
+            # Ja conhecido aqui: so a presenca avanca. Preco ausente nao
+            # zera a base de comparacao (queda de preco, lote 6).
+            conn.execute(
+                'UPDATE anuncio_monitoramento'
+                ' SET ultima_vez = ?, ultimo_preco = COALESCE(?, ultimo_preco)'
+                ' WHERE monitoramento_id = ? AND anuncio_id = ?',
+                (agora, preco, monitoramento_id, anuncio_id)
+            )
+
+        # Estado global do anuncio: igual -> visto_ate; diferente -> fecha e abre
+        estado_oferta.aplicar_observacao(conn, anuncio_id, estado, agora)
 
         novidade = None
         if descobridora:
@@ -335,7 +358,7 @@ class OfferStore:
                         q: Optional[str] = None,
                         excluido: Optional[bool] = None,
                         monitoramento_id: Optional[int] = None) -> Dict[str, Any]:
-        """Pagina de anuncios com preco atual (oferta mais recente).
+        """Pagina de anuncios com preco atual (estado corrente do anuncio).
 
         Levanta ValueError em sort/direction/preco/uf/regiao invalidos (api.py
         converte em 400). `uf` (siglas) e `regiao` (Norte, Nordeste,
@@ -345,8 +368,9 @@ class OfferStore:
         B-013: excluido=None (default) lista so ativos; excluido=True lista
         so os excluidos (modo Restaurar).
         B-020: com monitoramento_id, a lista e a projecao das verificacoes
-        daquele monitoramento e as marcacoes escopadas (marca_anuncio)
-        passam a valer — favorito/exclusao do escopo vencem o global.
+        daquele monitoramento (presenca em anuncio_monitoramento) e as
+        marcacoes escopadas (marca_anuncio) passam a valer — favorito/exclusao
+        do escopo vencem o global.
         """
         if sort not in self._SORT_FIELDS:
             raise ValueError(f"sort invalido: {sort}")
@@ -418,12 +442,11 @@ class OfferStore:
             where.append('(a.titulo LIKE ? OR a.link LIKE ?)')
             params.extend([f'%{q}%', f'%{q}%'])
         if monitoramento_id is not None:
-            # B-020: projecao = anuncio com oferta vinda de verificacao deste
-            # monitoramento (marca_anuncio ainda nao existe para ele)
+            # B-020: projecao = anuncio ja visto por este monitoramento
+            # (presenca; marca_anuncio pode ainda nao existir para ele)
             where.append(
-                'EXISTS (SELECT 1 FROM oferta ome'
-                ' JOIN verificacao vme ON vme.id = ome.verificacao_id'
-                ' WHERE ome.anuncio_id = a.id AND vme.monitoramento_id = ?)'
+                'EXISTS (SELECT 1 FROM anuncio_monitoramento pme'
+                ' WHERE pme.anuncio_id = a.id AND pme.monitoramento_id = ?)'
             )
             params.append(monitoramento_id)
         where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
@@ -438,16 +461,14 @@ class OfferStore:
             order_sql += ', of.uf ASC'   # dentro da regiao, agrupa por estado
 
         scoped_params: List[Any] = []
-        # LEFT JOIN: anuncio sem oferta nenhuma (ex.: monitoramento deletado,
-        # B-023) continua listado, com preco_atual NULL
+        # Estado corrente do anuncio (oferta_estado, no maximo 1 por anuncio
+        # pelo indice unico parcial). Alias `of` mantido: filtros e ordenacao
+        # usam as mesmas colunas. LEFT JOIN: anuncio sem estado continua
+        # listado, com preco_atual NULL.
         base_join = """
             FROM anuncio a
-            LEFT JOIN oferta of ON of.id = (
-                SELECT o2.id FROM oferta o2
-                WHERE o2.anuncio_id = a.id
-                ORDER BY o2.capturada_em DESC, o2.id DESC
-                LIMIT 1
-            )
+            LEFT JOIN oferta_estado of
+                   ON of.anuncio_id = a.id AND of.substituido_em IS NULL
         """
         if monitoramento_id is not None:
             base_join += (
@@ -1030,9 +1051,10 @@ class OfferStore:
         """B-023: DESTRUTIVO — verificacoes, ofertas e marcacoes somem juntos.
 
         Anuncios NAO sao removidos (Q8a: identidade global por link — o
-        mesmo anuncio pode viver em outro monitoramento). Parametros e
-        marcas caem no ON DELETE CASCADE; ofertas e verificacoes sao
+        mesmo anuncio pode viver em outro monitoramento). Parametros, marcas
+        e presenca caem no ON DELETE CASCADE; ofertas e verificacoes sao
         removidas explicitamente (oferta nao tem cascade para verificacao).
+        Estados (oferta_estado) ficam: sao globais por anuncio (D5).
         """
         with _lock:
             conn = db.connect(self.db_path)
@@ -1084,8 +1106,8 @@ class OfferStore:
     def resumo_monitoramentos(self) -> Dict[int, Dict[str, int]]:
         """B-024: contagens do painel por monitoramento.
 
-        n_ofertas   = anuncios na projecao do monitoramento (mesma semantica
-                      do EXISTS de listar_anuncios(monitoramento_id=...));
+        n_ofertas   = anuncios na projecao do monitoramento (presenca —
+                      mesma fonte do EXISTS de listar_anuncios(monitoramento_id=...));
         n_novidades = badge: ofertas descobridora=1 em verificacoes vista=0
                       do dono.
         """
@@ -1094,11 +1116,8 @@ class OfferStore:
             rows = conn.execute(
                 """
                 SELECT m.id,
-                  (SELECT COUNT(*) FROM anuncio a WHERE EXISTS (
-                     SELECT 1 FROM oferta o
-                     JOIN verificacao v ON v.id = o.verificacao_id
-                     WHERE o.anuncio_id = a.id AND v.monitoramento_id = m.id
-                  )) AS n_ofertas,
+                  (SELECT COUNT(*) FROM anuncio_monitoramento p
+                   WHERE p.monitoramento_id = m.id) AS n_ofertas,
                   (SELECT COUNT(*) FROM oferta o
                    JOIN verificacao v ON v.id = o.verificacao_id
                    WHERE v.monitoramento_id = m.id
