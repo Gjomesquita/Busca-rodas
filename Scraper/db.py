@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS oferta (
     preco          REAL,
     localizacao    TEXT,
     uf             TEXT,
+    cidade         TEXT,
+    bairro         TEXT,
     detalhes       TEXT,
     data_leilao    TEXT,
     descobridora   INTEGER NOT NULL DEFAULT 0,
@@ -175,6 +177,7 @@ def init_db(db_path=None, seed_config_path=None):
         _migrar_v2(conn)
         _migrar_v3(conn)
         _migrar_v4(conn)
+        _migrar_colunas_localizacao(conn)
         if banco_novo:
             _semear_monitoramento_padrao(conn, seed_config_path)
         conn.commit()
@@ -353,3 +356,18 @@ def _migrar_v4(conn):
         'UPDATE schema_info SET version = ? WHERE version < ?',
         (SCHEMA_VERSION, SCHEMA_VERSION)
     )
+
+
+def _migrar_colunas_localizacao(conn):
+    """Colunas cidade/bairro em oferta (localizacao estruturada da coleta).
+
+    Aditiva e idempotente, SEM mudar a versao do schema: hoje subir
+    SCHEMA_VERSION faria _e_db_legada arquivar bancos v4 e recria-los
+    vazios. Bancos novos ja nascem com as colunas pela _SCHEMA; bancos v4
+    existentes ganham via ALTER no boot.
+    """
+    colunas = {r['name'] for r in conn.execute('PRAGMA table_info(oferta)').fetchall()}
+    if 'cidade' not in colunas:
+        conn.execute('ALTER TABLE oferta ADD COLUMN cidade TEXT')
+    if 'bairro' not in colunas:
+        conn.execute('ALTER TABLE oferta ADD COLUMN bairro TEXT')

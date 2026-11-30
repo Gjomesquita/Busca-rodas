@@ -16,7 +16,7 @@ const truncar = (texto, max) => {
 };
 
 const LIMITE_TITULO = 60;
-const LIMITE_LOCALIZACAO = 20;
+const LIMITE_LOCALIZACAO = 30;   // coluna Cidade (antes 20, quando trazia "Cidade, Bairro")
 
 // Preco simplificado: numero puro, sem R$, sem centavos
 const formatarPreco = (preco) =>
@@ -400,7 +400,8 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
             <th className="th-sort" onClick={() => ordenar('titulo')}>Título {seta('titulo')}</th>
             <th className="th-sort" onClick={() => ordenar('preco')}>Preço {seta('preco')}</th>
             <th className="th-sort" onClick={() => ordenar('site')}>Site {seta('site')}</th>
-            <th className="th-sort" onClick={() => ordenar('localizacao')}>Localização {seta('localizacao')}</th>
+            <th className="th-sort" onClick={() => ordenar('cidade')}>Cidade {seta('cidade')}</th>
+            <th className="th-sort col-uf" onClick={() => ordenar('uf')}>UF {seta('uf')}</th>
             <th className="th-sort" onClick={() => ordenar('primeira_vez')}>Primeira vez {seta('primeira_vez')}</th>
             <th className="th-sort" onClick={() => ordenar('ultimo_visto')}>Última vez {seta('ultimo_visto')}</th>
             <th className="col-acoes"></th>
@@ -409,7 +410,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
         <tbody>
           {items.length === 0 && (
             <tr>
-              <td colSpan={9} className="offers-empty">
+              <td colSpan={10} className="offers-empty">
                 Nenhuma oferta encontrada.
               </td>
             </tr>
@@ -457,7 +458,10 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
                 ) : '—'}
               </td>
               <td>{item.site}</td>
-              <td title={item.localizacao || ''}>{truncar(item.localizacao, LIMITE_LOCALIZACAO)}</td>
+              {/* Cidade estruturada (coleta); sem ela (ofertas antigas, fontes sem
+                  cidade/UF) cai no texto bruto. Tooltip: localizacao completa. */}
+              <td title={item.localizacao || ''}>{truncar(item.cidade || item.localizacao, LIMITE_LOCALIZACAO)}</td>
+              <td className="col-uf">{item.uf || '—'}</td>
               <td>{formatarData(item.primeira_vez ?? item.capturada_em)}</td>
               <td>{formatarData(item.ultimo_visto ?? item.capturada_em)}</td>
               <td className="col-acoes">

@@ -324,6 +324,12 @@
   width: 64px;
 }
 
+.offers-table .col-uf {
+  width: 48px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .offers-table .col-thumb img {
   width: 56px;
   height: 42px;
