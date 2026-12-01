@@ -278,6 +278,21 @@ def _e_db_legada(path):
     return _versao_schema(path) < _VERSAO_MONITORAMENTOS
 
 
+def _vacuum_into(path, destino):
+    """Copia consistente de `path` para `destino` (arquivo novo).
+
+    Aspas simples no caminho (ex.: pasta "d'ir") quebravam o SQL do VACUUM
+    INTO; por isso o caminho e escapado. Parametro vinculado nao e portavel
+    para VACUUM INTO, entao o caminho vem do proprio processo, nao de input.
+    """
+    seguro = destino.replace('\\', '/').replace("'", "''")
+    src = sqlite3.connect(path)
+    try:
+        src.execute(f"VACUUM INTO '{seguro}'")
+    finally:
+        src.close()
+
+
 def _caminho_arquivo(path):
     """Caminho da copia de arquivo: ofertas.db -> ofertas-v2.db (desenho Q10)."""
     raiz, ext = os.path.splitext(path)
@@ -300,14 +315,7 @@ def _arquivar_db_legada(path):
         raiz, ext = os.path.splitext(arquivo)
         arquivo = f"{raiz}-{n}{ext}"
 
-    src = sqlite3.connect(path)
-    try:
-        # Parametro vinculado em VACUUM INTO nao e portavel; o caminho vem
-        # do proprio processo (env/argumento), nao de input externo.
-        seguro = arquivo.replace('\\', '/')
-        src.execute(f"VACUUM INTO '{seguro}'")
-    finally:
-        src.close()
+    _vacuum_into(path, arquivo)
 
     for sufixo in ('', '-wal', '-shm'):
         try:
@@ -457,12 +465,7 @@ def _backup_pre_v5(path):
     while os.path.exists(destino):
         destino = f'{raiz}-pre-v5-{n}{ext}'
         n += 1
-    seguro = destino.replace('\\', '/')
-    src = sqlite3.connect(path)
-    try:
-        src.execute(f"VACUUM INTO '{seguro}'")
-    finally:
-        src.close()
+    _vacuum_into(path, destino)
     return destino
 
 

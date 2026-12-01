@@ -141,7 +141,7 @@ class NotificationService:
         body_lines = []
         for offer in sample_offers:
             price = offer.get('preco', 0)
-            price_str = f"R$ {price:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.') if price > 0 else "Preço não informado"
+            price_str = self._formatar_preco_oferta(price)
             body_lines.append(f"• {offer.get('titulo', 'N/A')} - {price_str}")
         
         body = "\n".join(body_lines)
@@ -185,6 +185,12 @@ class NotificationService:
             return 'sem preço'
         texto = f"{valor:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
         return f"R$ {texto}"
+
+    def _formatar_preco_oferta(self, valor: Any) -> str:
+        """Preco de uma novidade: 'Preço não informado' se nao for um valor > 0."""
+        if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor <= 0:
+            return "Preço não informado"
+        return self._formatar_reais(valor)
 
     def _enviar_quedas_preco(self, quedas: List[Dict[str, Any]],
                              titulo_monitoramento: Optional[str] = None,
