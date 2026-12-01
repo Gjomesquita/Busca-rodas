@@ -92,16 +92,17 @@ def mesclar_observacao(atual: Dict[str, Any], novo: Dict[str, Any]) -> Dict[str,
     """Observacao nova vista sobre o estado atual (risco 2b do desenho).
 
     UF ausente na observacao (ex.: payload interno da OLX faltou nessa
-    verificacao) e "nao observada", nao "mudou para vazio": herda a UF do
-    estado atual. O mesmo vale para cidade/bairro, que vem da mesma fonte.
+    verificacao) e "nao observada", nao "mudou para vazio": herda UF, cidade
+    e bairro do estado atual, mas SO se a localizacao for a mesma. Com outra
+    localizacao (ex.: mudou de cidade) a UF antiga nao vale para o lugar novo
+    e fica vazia.
     """
     resultado = dict(novo)
-    if resultado.get('uf') is None and atual.get('uf') is not None:
-        resultado['uf'] = atual['uf']
-        if resultado.get('cidade') is None:
-            resultado['cidade'] = atual.get('cidade')
-        if resultado.get('bairro') is None:
-            resultado['bairro'] = atual.get('bairro')
+    if resultado.get('localizacao') != atual.get('localizacao'):
+        return resultado
+    for campo in ('uf', 'cidade', 'bairro'):
+        if resultado.get(campo) is None and atual.get(campo) is not None:
+            resultado[campo] = atual[campo]
     return resultado
 
 

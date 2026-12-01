@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from estado_oferta import (  # noqa: E402
     chave_estado,
     estado_da_oferta,
+    mesclar_observacao,
     mesmo_estado,
     normalizar_detalhes,
     normalizar_preco,
@@ -88,3 +89,19 @@ def test_uf_diferente_e_mudanca():
 
 def test_uf_aparecendo_e_mudanca():
     assert not mesmo_estado(_estado(uf=None), _estado(uf='SP'))
+
+
+def test_uf_ausente_em_localizacao_nova_nao_herda_uf_antiga():
+    # Mudanca de cidade sem UF: a UF SP era da cidade antiga, nao da nova.
+    atual = _estado(uf='SP', localizacao='Bauru, Centro', cidade='Bauru', bairro='Centro')
+    novo = _estado(uf=None, localizacao='Curitiba, Batel', cidade='Curitiba', bairro='Batel')
+    assert not mesmo_estado(atual, novo)
+    assert mesclar_observacao(atual, novo)['uf'] is None
+
+
+def test_uf_ausente_no_mesmo_lugar_herda_uf_cidade_e_bairro():
+    atual = _estado(uf='SP', localizacao='Bauru, Centro', cidade='Bauru', bairro='Centro')
+    novo = _estado(uf=None, localizacao='Bauru, Centro', cidade=None, bairro=None)
+    mesclado = mesclar_observacao(atual, novo)
+    assert (mesclado['uf'], mesclado['cidade'], mesclado['bairro']) == ('SP', 'Bauru', 'Centro')
+    assert mesmo_estado(atual, novo)
