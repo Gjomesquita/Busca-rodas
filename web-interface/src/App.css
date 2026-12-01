@@ -291,96 +291,8 @@
 }
 
 .offers-info {
-  color: #666;
+  color: rgba(255, 255, 255, 0.9);   /* sobre o degrade roxo do #root */
   font-size: 0.9rem;
-}
-
-.offers-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.78rem;
-}
-
-.offers-table th,
-.offers-table td {
-  text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid #e5e5e5;
-}
-
-.offers-table th {
-  background: #f5f5f5;
-  font-weight: 600;
-  position: sticky;
-  top: 0;
-}
-
-.offers-table .col-fav {
-  width: 36px;
-  text-align: center;
-}
-
-.offers-table .col-thumb {
-  width: 64px;
-}
-
-.offers-table .col-uf {
-  width: 48px;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.offers-table .col-thumb img {
-  width: 56px;
-  height: 42px;
-  object-fit: cover;
-  border-radius: 4px;
-  border: 1px solid #ddd;
-  background: #f6f6f6;
-}
-
-.fav-star {
-  background: none;
-  border: none;
-  font-size: 1.1rem;
-  cursor: pointer;
-  color: #c8c8c8;
-}
-
-.fav-star.active {
-  color: #f5b301;
-}
-
-.row-fav {
-  background: #fffbe8;
-}
-
-.offer-title {
-  color: #000;
-  text-decoration: none;
-  display: block;
-  max-width: 420px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.offer-title:hover {
-  text-decoration: underline;
-  color: #1a73e8;
-}
-
-/* Preço em destaque na aba Ofertas: badge escuro com fonte grande e branca */
-.offer-preco {
-  display: inline-block;
-  background: #1e293b;
-  color: #fff;
-  font-size: 1.05rem;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 6px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
 }
 
 .offers-empty {
@@ -389,42 +301,11 @@
   padding: 24px 0;
 }
 
-.offers-pagination {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-  align-items: center;
-  padding: 8px 0;
-}
-
-.offers-pagination button {
-  padding: 6px 14px;
-  border: 1px solid #ccc;
-  border-radius: 6px;
-  background: #fff;
-  cursor: pointer;
-}
-
-.offers-pagination button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .offers-loading,
 .offers-error {
   padding: 24px;
   text-align: center;
   color: #666;
-}
-
-.offers-table .th-sort {
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-}
-
-.offers-table .th-sort:hover {
-  background: #ececec;
 }
 
 .offers-banner-novidades {
@@ -481,25 +362,8 @@
   background: #f4f4f5;
   border: 1px solid #d4d4d8;
   color: #52525b;
+  margin-top: 12px;   /* fica no fim da lista, abaixo da paginacao */
 }
-.row-excluido td { opacity: 0.55; }
-.col-acoes { width: 44px; text-align: center; }
-.excluido-em {
-  font-size: 0.62rem;
-  color: #71717a;
-  margin-top: 2px;
-}
-.btn-excluir,
-.btn-restaurar {
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-size: 0.9rem;
-  opacity: 0.6;
-  padding: 2px 4px;
-}
-.btn-excluir:hover { opacity: 1; color: #b91c1c; }
-.btn-restaurar:hover { opacity: 1; color: #15803d; }
 
 /* ===== Monitoramentos (painel, formulário, visão interna) ===== */
 .avulsa-hint { color: #666; font-size: 14px; margin: 0 0 12px; }
