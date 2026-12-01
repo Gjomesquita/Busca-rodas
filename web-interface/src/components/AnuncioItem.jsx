@@ -115,22 +115,48 @@ function Titulo({ item, linhas }) {
   );
 }
 
+// Barra vertical na cor da distancia ate a cidade do usuario (sem cor = sem barra).
+function BarraProximidade({ cor }) {
+  if (!cor) return null;
+  return (
+    <Box
+      w={5}
+      aria-hidden="true"
+      style={{ alignSelf: 'stretch', background: cor, borderRadius: 4, flex: 'none' }}
+    />
+  );
+}
+
 const estiloExcluido = (item) => (item.excluido ? { opacity: 0.6 } : undefined);
 
 /** 3B — computador: uma linha por anuncio. */
-export function AnuncioLinha({ item, nova, ...acoes }) {
+export function AnuncioLinha({ item, nova, proximidade, ...acoes }) {
   return (
     <Card withBorder padding="xs" radius="md" style={estiloExcluido(item)}>
       <Group wrap="nowrap" gap="md">
+        <BarraProximidade cor={proximidade?.cor} />
         <Foto src={item.imagem} largura={112} altura={78} />
         <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
           <Group gap={6} wrap="nowrap">
             <Titulo item={item} linhas={1} />
             {nova && <Badge size="xs" variant="light" color="violet" style={{ flex: 'none' }}>Nova</Badge>}
           </Group>
-          <Text size="sm" fw={700} lineClamp={1} title={item.localizacao || ''}>
-            {localDo(item)}
-          </Text>
+          <Group gap={6} wrap="nowrap">
+            <Text size="sm" fw={700} lineClamp={1} title={item.localizacao || ''} style={{ minWidth: 0 }}>
+              {localDo(item)}
+            </Text>
+            {proximidade && (
+              <Text
+                component="span"
+                size="sm"
+                fw={700}
+                title={`${proximidade.rotulo} da sua cidade`}
+                style={{ color: proximidade.corTexto, whiteSpace: 'nowrap', flex: 'none' }}
+              >
+                {proximidade.rotulo}
+              </Text>
+            )}
+          </Group>
           <Text size="xs" c="dimmed">
             {item.site || '—'} · 1ª vez {dataCurta(item.primeira_vez ?? item.capturada_em)}
             {' · '}última {formatarData(item.ultimo_visto ?? item.capturada_em)}
@@ -147,10 +173,11 @@ export function AnuncioLinha({ item, nova, ...acoes }) {
 }
 
 /** 3C — celular: cartao compacto. */
-export function AnuncioCartao({ item, nova, ...acoes }) {
+export function AnuncioCartao({ item, nova, proximidade, ...acoes }) {
   return (
     <Card withBorder padding="xs" radius="md" style={estiloExcluido(item)}>
       <Group wrap="nowrap" gap="sm" align="flex-start">
+        <BarraProximidade cor={proximidade?.cor} />
         <Foto src={item.imagem} largura={84} altura={84} />
         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
           <Group gap={6} wrap="nowrap" justify="space-between">
@@ -158,9 +185,22 @@ export function AnuncioCartao({ item, nova, ...acoes }) {
             {nova && <Badge size="xs" variant="light" color="violet">Nova</Badge>}
           </Group>
           <Titulo item={item} linhas={2} />
-          <Text size="sm" fw={700} lineClamp={1} title={item.localizacao || ''}>
-            {localDo(item)}
-          </Text>
+          <Group gap={6} wrap="nowrap">
+            <Text size="sm" fw={700} lineClamp={1} title={item.localizacao || ''} style={{ minWidth: 0 }}>
+              {localDo(item)}
+            </Text>
+            {proximidade && (
+              <Text
+                component="span"
+                size="sm"
+                fw={700}
+                title={`${proximidade.rotulo} da sua cidade`}
+                style={{ color: proximidade.corTexto, whiteSpace: 'nowrap', flex: 'none' }}
+              >
+                {proximidade.rotulo}
+              </Text>
+            )}
+          </Group>
           <Text size="xs" c="dimmed" lineClamp={1}>
             {item.site || '—'} · {dataCurta(item.ultimo_visto ?? item.capturada_em)}
           </Text>

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "vite --host"
+    "start": "vite --host",
+    "test:proximidade": "node --test src/utils/proximidade.test.mjs"
   },
   "dependencies": {
     "@mantine/core": "^8.3.18",

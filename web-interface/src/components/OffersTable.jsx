@@ -3,6 +3,8 @@ import { Box, Group, Pagination, Paper, Stack, Text } from '@mantine/core';
 import { listarSites, SORT_OPTIONS } from '../services/offersService';
 import FiltroLocalidade from './FiltroLocalidade';
 import { AnuncioCartao, AnuncioLinha } from './AnuncioItem';
+import useMunicipios from '../hooks/useMunicipios';
+import { buscarMunicipio, proximidadeDoAnuncio } from '../utils/proximidade';
 import {
   listarOfertasDoMonitoramento,
   novidadesDoMonitoramento,
@@ -20,8 +22,17 @@ const LIMPAR_DEBOUNCE = { q: '', localizacao: '', preco_min: '', preco_max: '' }
  * (props.monitoramentoId). Cada anuncio aparece como linha com foto (3B) no
  * computador e como cartao compacto (3C) no celular — AnuncioItem.jsx.
  */
-export default function OffersTable({ monitoramentoId, excluidosInicial }) {
+export default function OffersTable({ monitoramentoId, excluidosInicial, referencia }) {
   const [items, setItems] = useState([]);
+  // Distancia: cidade de referencia do PROPRIO Monitoramento (salva no servidor).
+  // A tabela de municipios carrega sob demanda (hooks/useMunicipios).
+  const { indice: indiceMunicipios } = useMunicipios();
+  const minhaCidade = useMemo(
+    () => (referencia && indiceMunicipios
+      ? buscarMunicipio(indiceMunicipios, referencia.cidade, referencia.uf)
+      : null),
+    [referencia, indiceMunicipios]
+  );
   const [meta, setMeta] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);        // primeira carga: tela cheia
   const [refreshing, setRefreshing] = useState(false); // recargas: mantem a tabela (e o foco) vivos
@@ -366,7 +377,8 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
       )}
 
       <Text className="offers-info" size="sm">
-        {`${meta.total} anúncio(s) • página ${meta.page} de ${meta.pages}`}
+        {`${meta.total} anúncio(s) • página ${meta.page} de ${meta.pages}`
+          + (referencia ? ` • distância até ${referencia.cidade} - ${referencia.uf}` : '')}
       </Text>
 
       {items.length === 0 ? (
@@ -379,6 +391,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
             <Stack gap="xs">
               {items.map(item => (
                 <AnuncioLinha key={`${item.id}-${item.link}`} item={item}
+                              proximidade={proximidadeDoAnuncio(item, minhaCidade, indiceMunicipios)}
                               nova={linksNovos.has(item.link)} {...acoes} />
               ))}
             </Stack>
@@ -387,6 +400,7 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
             <Stack gap="xs">
               {items.map(item => (
                 <AnuncioCartao key={`${item.id}-${item.link}`} item={item}
+                               proximidade={proximidadeDoAnuncio(item, minhaCidade, indiceMunicipios)}
                                nova={linksNovos.has(item.link)} {...acoes} />
               ))}
             </Stack>
