@@ -222,3 +222,37 @@ def test_um_estado_corrente_sob_concorrencia(store, m1, tmp_path):
         assert antes['substituido_em'] == depois['vigente_desde']
     assert len(_q(store, 'SELECT * FROM verificacao WHERE monitoramento_id IN (?, ?)', m1, m2)) == 51
     assert len(_q(store, 'SELECT * FROM anuncio_monitoramento WHERE anuncio_id = ?', a)) == 2
+
+
+def test_link_repetido_na_entrada_nao_vira_queda(store, m1):
+    # Mesmo anuncio duas vezes na verificacao em que entrou no Monitoramento:
+    # e uma novidade com o ultimo preco lido, nao uma queda de 100 para 90.
+    store.registrar_verificacao([_oferta('a', 1)], monitoramento_id=m1)   # povoa
+    res = store.registrar_verificacao([_oferta('b', 100), _oferta('b', 90)], monitoramento_id=m1)
+    assert len(res['novidades']) == 1
+    assert res['novidades'][0]['preco'] == 90.0
+    assert res['quedas_preco'] == []
+    estados = _q(store, 'SELECT * FROM oferta_estado WHERE anuncio_id = ?', _anuncio_id(store, 'b'))
+    assert len(estados) == 1 and estados[0]['preco'] == 90.0
+    assert len(_q(store, 'SELECT * FROM oferta WHERE anuncio_id = ?', _anuncio_id(store, 'b'))) == 1
+
+
+def test_link_repetido_com_tracking_e_o_mesmo_anuncio(store, m1):
+    store.registrar_verificacao([_oferta('a', 1)], monitoramento_id=m1)
+    res = store.registrar_verificacao(
+        [_oferta('b', 100), _oferta('b', 90, link='https://x.com/b?utm_source=feed')],
+        monitoramento_id=m1)
+    assert len(res['novidades']) == 1
+    assert res['quedas_preco'] == []
+    assert len(_q(store, 'SELECT * FROM anuncio WHERE link LIKE ?', '%/b%')) == 1
+
+
+def test_mudanca_de_cidade_sem_uf_nao_herda_uf_antiga(store, m1):
+    store.registrar_verificacao([_oferta('a')], monitoramento_id=m1)
+    store.registrar_verificacao(
+        [_oferta('a', localizacao='Curitiba, Batel', uf=None, cidade='Curitiba', bairro='Batel')],
+        monitoramento_id=m1)
+    [corrente] = _q(store, 'SELECT * FROM oferta_estado WHERE anuncio_id = ?'
+                    ' AND substituido_em IS NULL', _anuncio_id(store, 'a'))
+    assert (corrente['localizacao'], corrente['uf'], corrente['cidade']) == (
+        'Curitiba, Batel', None, 'Curitiba')
