@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Box, Group, Pagination, Paper, Stack, Text } from '@mantine/core';
 import { listarSites, SORT_OPTIONS } from '../services/offersService';
-import { NOMES_UF, regiaoDaUf } from '../utils/localidades';
 import FiltroLocalidade from './FiltroLocalidade';
+import { AnuncioCartao, AnuncioLinha } from './AnuncioItem';
+import useMunicipios from '../hooks/useMunicipios';
+import { buscarMunicipio, proximidadeDoAnuncio } from '../utils/proximidade';
 import {
   listarOfertasDoMonitoramento,
   novidadesDoMonitoramento,
@@ -10,38 +13,26 @@ import {
   marcarVistasDoMonitoramento
 } from '../services/monitoramentosService';
 
-// Truncamento de display (titulo e localizacao chegam sujos de algumas fontes)
-const truncar = (texto, max) => {
-  if (!texto) return '—';
-  const t = String(texto).trim();
-  return t.length > max ? t.slice(0, max).trimEnd() + '…' : t;
-};
-
-const LIMITE_TITULO = 60;
-const LIMITE_LOCALIZACAO = 30;   // coluna Cidade (antes 20, quando trazia "Cidade, Bairro")
-
-// Preco simplificado: numero puro, sem R$, sem centavos
-const formatarPreco = (preco) =>
-  preco && preco > 0
-    ? preco.toLocaleString('pt-BR', { maximumFractionDigits: 0 })
-    : '—';
-
-const formatarData = (iso) => {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-};
-
 // Campos textuais/numericos que passam pelo debounce (evita request a cada tecla)
 const LIMPAR_DEBOUNCE = { q: '', localizacao: '', preco_min: '', preco_max: '' };
 
 /**
- * Lista de ofertas de UM Monitoramento (design B-020): a tabela da antiga aba
- * Ofertas, com banner de novidades, filtros, sort, paginação, favorito e
- * exclusão — tudo no escopo do dono (props.monitoramentoId).
+ * Lista de ofertas de UM Monitoramento (design B-020): banner de novidades,
+ * filtros, ordenacao, paginacao, favorito e exclusao — tudo no escopo do dono
+ * (props.monitoramentoId). Cada anuncio aparece como linha com foto (3B) no
+ * computador e como cartao compacto (3C) no celular — AnuncioItem.jsx.
  */
-export default function OffersTable({ monitoramentoId, excluidosInicial }) {
+export default function OffersTable({ monitoramentoId, excluidosInicial, referencia }) {
   const [items, setItems] = useState([]);
+  // Distancia: cidade de referencia do PROPRIO Monitoramento (salva no servidor).
+  // A tabela de municipios carrega sob demanda (hooks/useMunicipios).
+  const { indice: indiceMunicipios } = useMunicipios();
+  const minhaCidade = useMemo(
+    () => (referencia && indiceMunicipios
+      ? buscarMunicipio(indiceMunicipios, referencia.cidade, referencia.uf)
+      : null),
+    [referencia, indiceMunicipios]
+  );
   const [meta, setMeta] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);        // primeira carga: tela cheia
   const [refreshing, setRefreshing] = useState(false); // recargas: mantem a tabela (e o foco) vivos
@@ -229,16 +220,6 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
     [filtros]
   );
 
-  // Ordenacao por clique no cabecalho: mesma coluna alterna asc/desc
-  const ordenar = (campo) => {
-    setFiltros(prev =>
-      prev.sort === campo
-        ? { ...prev, sort: campo, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : { ...prev, sort: campo, dir: 'asc' }
-    );
-    setPage(1);
-  };
-
   // Entrar no modo Excluidos: ordena pela exclusao mais recente (desenho §4);
   // sair: volta ao padrao da aba. Cliques no header seguem livres depois.
   const alternarModoExcluidos = (ativo) => {
@@ -251,8 +232,15 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
     setPage(1);
   };
 
-  const seta = (campo) =>
-    filtros.sort === campo ? (filtros.dir === 'asc' ? '↑' : '↓') : '';
+  const linksNovos = useMemo(
+    () => new Set((novidadesBanner?.items || []).map(n => n.link)),
+    [novidadesBanner]
+  );
+  const acoes = {
+    onFavorito: toggleFavorito,
+    onExcluir: excluirAnuncio,
+    onRestaurar: restaurarAnuncio,
+  };
 
   // Apenas a PRIMEIRA carga troca a tela; recargas mantem a arvore montada
   // (o input de busca nao perde o foco)
@@ -264,19 +252,6 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
       style={{ opacity: refreshing ? 0.6 : 1, transition: 'opacity 0.15s' }}
     >
       {error && <div className="offers-error">Erro: {error}</div>}
-
-      {contagemExcluidos > 0 && !filtros.excluido && (
-        <div className="offers-banner offers-banner-excluidos">
-          <span>🗑 {contagemExcluidos} anúncio(s) excluído(s) por você</span>
-          <button
-            className="offers-clear-filter"
-            onClick={() => alternarModoExcluidos(true)}
-            title="Ver lista de excluídos (é possível restaurar)"
-          >
-            Ver excluídos
-          </button>
-        </div>
-      )}
 
       {novidadesBanner && novidadesBanner.total > 0 && (
         <div className="offers-banner offers-banner-novidades">
@@ -401,121 +376,56 @@ export default function OffersTable({ monitoramentoId, excluidosInicial }) {
         </div>
       )}
 
-      <div className="offers-info">
-        {`${meta.total} anúncio(s) • página ${meta.page}/${meta.pages}`}
-      </div>
+      <Text className="offers-info" size="sm">
+        {`${meta.total} anúncio(s) • página ${meta.page} de ${meta.pages}`
+          + (referencia ? ` • distância até ${referencia.cidade} - ${referencia.uf}` : '')}
+      </Text>
 
-      <table className="offers-table">
-        <thead>
-          <tr>
-            <th className="col-fav">★</th>
-            <th className="col-thumb">Foto</th>
-            <th className="th-sort" onClick={() => ordenar('titulo')}>Título {seta('titulo')}</th>
-            <th className="th-sort" onClick={() => ordenar('preco')}>Preço {seta('preco')}</th>
-            <th className="th-sort" onClick={() => ordenar('site')}>Site {seta('site')}</th>
-            <th className="th-sort" onClick={() => ordenar('regiao')}>Região {seta('regiao')}</th>
-            <th className="th-sort col-uf" onClick={() => ordenar('uf')}>Estado {seta('uf')}</th>
-            <th className="th-sort" onClick={() => ordenar('cidade')}>Cidade {seta('cidade')}</th>
-            <th className="th-sort" onClick={() => ordenar('primeira_vez')}>Primeira vez {seta('primeira_vez')}</th>
-            <th className="th-sort" onClick={() => ordenar('ultimo_visto')}>Última vez {seta('ultimo_visto')}</th>
-            <th className="col-acoes"></th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.length === 0 && (
-            <tr>
-              <td colSpan={11} className="offers-empty">
-                Nenhuma oferta encontrada.
-              </td>
-            </tr>
-          )}
-          {items.map(item => (
-            <tr
-              key={`${item.id}-${item.link}`}
-              className={`${item.favorito ? 'row-fav' : ''} ${item.excluido ? 'row-excluido' : ''}`.trim()}
-              title={item.excluido && item.excluido_em ? `Excluído em ${formatarData(item.excluido_em)}` : undefined}
-            >
-              <td className="col-fav">
-                <button
-                  className={`fav-star ${item.favorito ? 'active' : ''}`}
-                  title={item.favorito ? 'Remover favorito' : 'Favoritar'}
-                  onClick={() => toggleFavorito(item)}
-                >
-                  {item.favorito ? '★' : '☆'}
-                </button>
-              </td>
-              <td className="col-thumb">
-                {item.imagem ? (
-                  <img
-                    src={item.imagem}
-                    alt=""
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    onError={(e) => { e.target.style.display = 'none'; }}
-                  />
-                ) : '—'}
-              </td>
-              <td>
-                <a
-                  href={item.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="offer-title"
-                  title={item.titulo}
-                >
-                  {truncar(item.titulo, LIMITE_TITULO)}
-                </a>
-              </td>
-              <td>
-                {(item.preco_atual ?? item.preco) ? (
-                  <span className="offer-preco">{formatarPreco(item.preco_atual ?? item.preco)}</span>
-                ) : '—'}
-              </td>
-              <td>{item.site}</td>
-              <td>{item.regiao || regiaoDaUf(item.uf) || '—'}</td>
-              <td className="col-uf" title={item.uf ? NOMES_UF[item.uf] : ''}>{item.uf || '—'}</td>
-              {/* Cidade estruturada (coleta); sem ela (ofertas antigas, fontes sem
-                  cidade/UF) cai no texto bruto. Tooltip: localizacao completa. */}
-              <td title={item.localizacao || ''}>{truncar(item.cidade || item.localizacao, LIMITE_LOCALIZACAO)}</td>
-              <td>{formatarData(item.primeira_vez ?? item.capturada_em)}</td>
-              <td>{formatarData(item.ultimo_visto ?? item.capturada_em)}</td>
-              <td className="col-acoes">
-                {item.excluido ? (
-                  <>
-                  <button
-                    className="btn-restaurar"
-                    title="Restaurar — anúncio voltou a estar ativo"
-                    onClick={() => restaurarAnuncio(item)}
-                  >
-                    ↩
-                  </button>
-                  <div className="excluido-em" title={`Excluído em ${formatarData(item.excluido_em)}`}>
-                    {item.excluido_em ? formatarData(item.excluido_em).slice(0, 5) : ''}
-                  </div>
-                </>
-              ) : (
-                  <button
-                    className="btn-excluir"
-                    title="Excluir — anúncio fechado (volta sozinho se reaparecer na fonte)"
-                    onClick={() => excluirAnuncio(item)}
-                  >
-                    🗑
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {items.length === 0 ? (
+        <Paper withBorder p="lg" radius="md">
+          <Text ta="center" c="dimmed">Nenhuma oferta encontrada.</Text>
+        </Paper>
+      ) : (
+        <>
+          <Box visibleFrom="sm">
+            <Stack gap="xs">
+              {items.map(item => (
+                <AnuncioLinha key={`${item.id}-${item.link}`} item={item}
+                              proximidade={proximidadeDoAnuncio(item, minhaCidade, indiceMunicipios)}
+                              nova={linksNovos.has(item.link)} {...acoes} />
+              ))}
+            </Stack>
+          </Box>
+          <Box hiddenFrom="sm">
+            <Stack gap="xs">
+              {items.map(item => (
+                <AnuncioCartao key={`${item.id}-${item.link}`} item={item}
+                               proximidade={proximidadeDoAnuncio(item, minhaCidade, indiceMunicipios)}
+                               nova={linksNovos.has(item.link)} {...acoes} />
+              ))}
+            </Stack>
+          </Box>
+        </>
+      )}
 
       {meta.pages > 1 && (
-        <div className="offers-pagination">
-          <button disabled={meta.page <= 1} onClick={() => setPage(p => p - 1)}>
-            ‹ Anterior
-          </button>
-          <span>Página {meta.page} de {meta.pages}</span>
-          <button disabled={meta.page >= meta.pages} onClick={() => setPage(p => p + 1)}>
-            Próxima ›
+        <Group justify="center">
+          <Pagination total={meta.pages} value={meta.page} onChange={setPage}
+                      siblings={1} boundaries={1} size="sm" />
+        </Group>
+      )}
+
+      {/* Excluidos: informacao secundaria — fica no FIM da lista, depois da
+          paginacao, para nao competir com novidades e filtros no topo */}
+      {contagemExcluidos > 0 && !filtros.excluido && (
+        <div className="offers-banner offers-banner-excluidos">
+          <span>🗑 {contagemExcluidos} anúncio(s) excluído(s) por você</span>
+          <button
+            className="offers-clear-filter"
+            onClick={() => alternarModoExcluidos(true)}
+            title="Ver lista de excluídos (é possível restaurar)"
+          >
+            Ver excluídos
           </button>
         </div>
       )}

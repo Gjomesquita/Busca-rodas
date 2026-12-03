@@ -16,13 +16,16 @@ import json
 import os
 import threading
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import db
 from localizacao import (REGIOES, limpar_texto, normalizar_localizacao,
                          normalizar_regiao, normalizar_uf, regiao_da_uf)
 
 _lock = threading.Lock()
+
+# Sentinela: 'referencia' nao veio no pedido (diferente de null = limpar)
+REFERENCIA_NAO_INFORMADA = object()
 
 # Regiao derivada da UF da oferta (nao e coluna): CASE montado a partir do
 # mapa fixo de localizacao.REGIOES — nunca de entrada do usuario.
@@ -834,7 +837,8 @@ class OfferStore:
     def criar_monitoramento(self, titulo: str, frequencia: str,
                             parametros: Optional[List[Dict[str, Any]]] = None, *,
                             notificar: bool = True,
-                            hora_diario: Optional[str] = None) -> int:
+                            hora_diario: Optional[str] = None,
+                            referencia: Optional[Dict[str, Any]] = None) -> int:
         """B-016: nasce Ativo e ja fica pronto para agendar (Fase 2 agenda).
 
         frequencia = preset aplicado ao pacote inteiro (Q15); `diario`
@@ -844,16 +848,18 @@ class OfferStore:
         if not titulo:
             raise ValueError('titulo obrigatorio')
         frequencia = self._validar_frequencia(frequencia, hora_diario)
+        ref_cidade, ref_uf = self._validar_referencia(referencia)
         with _lock:
             conn = db.connect(self.db_path)
             try:
                 cur = conn.execute(
                     "INSERT INTO monitoramento"
-                    " (titulo, estado, frequencia, hora_diario, notificar, criado_em)"
-                    " VALUES (?, 'ativo', ?, ?, ?, datetime('now'))",
+                    " (titulo, estado, frequencia, hora_diario, notificar, criado_em,"
+                    "  referencia_cidade, referencia_uf)"
+                    " VALUES (?, 'ativo', ?, ?, ?, datetime('now'), ?, ?)",
                     (titulo, frequencia,
                      hora_diario if frequencia == 'diario' else None,
-                     1 if notificar else 0)
+                     1 if notificar else 0, ref_cidade, ref_uf)
                 )
                 monitoramento_id = cur.lastrowid
                 for p in parametros or []:
@@ -862,6 +868,23 @@ class OfferStore:
                 return monitoramento_id
             finally:
                 conn.close()
+
+    @staticmethod
+    def _validar_referencia(referencia: Any) -> Tuple[Optional[str], Optional[str]]:
+        """Cidade de referencia do Monitoramento: {cidade, uf} ou null.
+
+        A cidade e a UF vem da lista de municipios do front (IBGE), que
+        resolve as coordenadas; aqui so confere texto e UF valida.
+        """
+        if referencia is None:
+            return None, None
+        if not isinstance(referencia, dict):
+            raise ValueError("'referencia' deve ser {cidade, uf} ou null")
+        cidade = limpar_texto(referencia.get('cidade'))
+        uf = normalizar_uf(referencia.get('uf'))
+        if cidade is None or uf is None:
+            raise ValueError("referencia exige cidade e UF validas (ex.: Bauru / SP)")
+        return cidade, uf
 
     @staticmethod
     def _inserir_parametro(conn, monitoramento_id: int,
@@ -932,6 +955,10 @@ class OfferStore:
             'criado_em': r['criado_em'],
             'n_parametros': r['n_parametros'],
             'n_verificacoes': r['n_verificacoes'],
+            'referencia': (
+                {'cidade': r['referencia_cidade'], 'uf': r['referencia_uf']}
+                if r['referencia_cidade'] else None
+            ),
         }
 
     def atualizar_monitoramento(self, monitoramento_id: int, *,
@@ -939,7 +966,8 @@ class OfferStore:
                                 frequencia: Optional[str] = None,
                                 hora_diario: Optional[str] = None,
                                 notificar: Optional[bool] = None,
-                                parametros: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                                parametros: Optional[List[Dict[str, Any]]] = None,
+                                referencia: Any = REFERENCIA_NAO_INFORMADA) -> Dict[str, Any]:
         """B-017: edita o pacote (o re-agendamento em si e da Fase 2).
 
         frequencia != diario limpa hora_diario; frequencia=diario exige
@@ -987,6 +1015,12 @@ class OfferStore:
                 if notificar is not None:
                     campos.append('notificar = ?')
                     valores.append(1 if notificar else 0)
+                if referencia is not REFERENCIA_NAO_INFORMADA:
+                    ref_cidade, ref_uf = self._validar_referencia(referencia)
+                    campos.append('referencia_cidade = ?')
+                    valores.append(ref_cidade)
+                    campos.append('referencia_uf = ?')
+                    valores.append(ref_uf)
                 if not campos and parametros is None:
                     raise ValueError('nada para atualizar')
                 if campos:

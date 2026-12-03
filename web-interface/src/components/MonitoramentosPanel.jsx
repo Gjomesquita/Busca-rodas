@@ -165,6 +165,7 @@ export default function MonitoramentosPanel({ selecionadoId, onSelecionar, exclu
         <OffersTable
           key={selecionadoId}
           monitoramentoId={selecionadoId}
+          referencia={selecionado?.referencia}
           excluidosInicial={excluidosInicial}
         />
       </section>

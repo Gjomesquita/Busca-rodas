@@ -9,7 +9,7 @@ from datetime import datetime
 
 from notification_service import NotificationService
 from difference_detector import DifferenceDetector
-from offer_store import OfferStore
+from offer_store import OfferStore, REFERENCIA_NAO_INFORMADA
 from engines.adaptive_scraper import AdaptiveScraper
 from engines.pattern_manager import PatternManager
 from scheduler import get_monitoramento_scheduler, FONTES
@@ -408,7 +408,8 @@ async def criar_monitoramento_endpoint(payload: Dict[str, Any]):
     try:
         monitoramento_id = offer_store.criar_monitoramento(
             titulo, frequencia, parametros,
-            notificar=notificar, hora_diario=payload.get('hora_diario'))
+            notificar=notificar, hora_diario=payload.get('hora_diario'),
+            referencia=payload.get('referencia'))
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     mon = _obter_monitoramento_ou_404(monitoramento_id)
@@ -451,6 +452,8 @@ async def editar_monitoramento(monitoramento_id: int, payload: Dict[str, Any]):
             hora_diario=payload.get('hora_diario'),
             notificar=payload.get('notificar'),
             parametros=payload.get('parametros'),
+            referencia=(payload['referencia'] if 'referencia' in payload
+                        else REFERENCIA_NAO_INFORMADA),
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))

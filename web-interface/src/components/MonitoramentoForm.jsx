@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import ParametrosEditor, { PARAMETRO_VAZIO, limparParametros } from './ParametrosEditor';
 import { FREQUENCIAS } from '../services/monitoramentosService';
+import SeletorMinhaCidade from './SeletorMinhaCidade';
+import useMunicipios from '../hooks/useMunicipios';
 
 /**
  * Criar (B-016) / editar (B-017) um Monitoramento: título, pacote de
@@ -12,6 +14,11 @@ export default function MonitoramentoForm({ inicial, onSalvar, onCancelar }) {
   const [frequencia, setFrequencia] = useState(inicial?.frequencia || '30m');
   const [horaDiario, setHoraDiario] = useState(inicial?.hora_diario || '08:00');
   const [notificar, setNotificar] = useState(inicial ? Boolean(inicial.notificar) : true);
+  // Cidade de referencia: usada para a distancia (cor) na lista do Monitoramento
+  const [referencia, setReferencia] = useState(
+    inicial?.referencia ? { nome: inicial.referencia.cidade, uf: inicial.referencia.uf } : null
+  );
+  const { municipios } = useMunicipios();
   const [linhas, setLinhas] = useState(
     inicial?.parametros?.length ? inicial.parametros : [{ ...PARAMETRO_VAZIO }]
   );
@@ -31,7 +38,9 @@ export default function MonitoramentoForm({ inicial, onSalvar, onCancelar }) {
         frequencia,
         hora_diario: frequencia === 'diario' ? horaDiario : null,
         notificar,
-        parametros
+        parametros,
+        // null limpa a referencia no servidor (edicao); so cidade e UF vao
+        referencia: referencia ? { cidade: referencia.nome, uf: referencia.uf } : null
       });
     } catch (err) {
       setErro(err.message);
@@ -66,6 +75,16 @@ export default function MonitoramentoForm({ inicial, onSalvar, onCancelar }) {
               <input type="time" value={horaDiario} onChange={e => setHoraDiario(e.target.value)} />
             </label>
           )}
+          <div className="monitoramento-form-referencia">
+            <SeletorMinhaCidade
+              municipios={municipios}
+              cidade={referencia}
+              onChange={setReferencia}
+            />
+            <small className="monitoramento-form-dica">
+              Usada para mostrar a distância de cada anúncio na lista (verde perto, vermelho longe).
+            </small>
+          </div>
           <label className="monitoramento-form-check">
             <input type="checkbox" checked={notificar} onChange={e => setNotificar(e.target.checked)} />
             🔔 Notificar novidades

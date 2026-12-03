@@ -178,6 +178,7 @@ def init_db(db_path=None, seed_config_path=None):
         _migrar_v3(conn)
         _migrar_v4(conn)
         _migrar_colunas_localizacao(conn)
+        _migrar_referencia_monitoramento(conn)
         if banco_novo:
             _semear_monitoramento_padrao(conn, seed_config_path)
         conn.commit()
@@ -371,3 +372,17 @@ def _migrar_colunas_localizacao(conn):
         conn.execute('ALTER TABLE oferta ADD COLUMN cidade TEXT')
     if 'bairro' not in colunas:
         conn.execute('ALTER TABLE oferta ADD COLUMN bairro TEXT')
+
+
+def _migrar_referencia_monitoramento(conn):
+    """Cidade de referencia do Monitoramento (referencia_cidade/uf).
+
+    Aditiva e idempotente, como _migrar_colunas_localizacao: roda em todo
+    boot, cria so as colunas que faltam e NAO muda SCHEMA_VERSION (subir a
+    versao aqui conflitaria com as migracoes de outras mudancas).
+    """
+    colunas = {r['name'] for r in conn.execute('PRAGMA table_info(monitoramento)').fetchall()}
+    if 'referencia_cidade' not in colunas:
+        conn.execute('ALTER TABLE monitoramento ADD COLUMN referencia_cidade TEXT')
+    if 'referencia_uf' not in colunas:
+        conn.execute('ALTER TABLE monitoramento ADD COLUMN referencia_uf TEXT')
