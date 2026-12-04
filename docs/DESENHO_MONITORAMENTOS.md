@@ -34,7 +34,7 @@ Monitoramento "SUV novo"   [Pausado]   ← criado depois, independente
 | Q1 | Termo canônico **Monitoramento** (glossário) |
 | Q2 | Cada Monitoramento com **lista própria** de ofertas |
 | Q3 | Push **por execução de Monitoramento** (a) |
-| Q4 | Presets 30min/1h/2h/6h/12h/dia+hora (cron avançado opcional) |
+| Q4 | Presets 30min/1h/2h/6h/12h/dia+hora (cron avançado opcional) — presets de intervalo seguem a **agenda humanizada** (jitter + janela diurna, ver abaixo) |
 | Q5/Q11 | 1º Monitoramento "Vans e utilitários para motorhome" = Sprinter + Daily (**Master sai** — Q19: sem ele por enquanto) |
 | Q6/Q12 | Busca Avulsa (aba Buscar): parâmetros próprios, **não grava nada** |
 | Q7/Q14 | Estados **Ativo/Pausado/Arquivado** + Deletar destrutivo |
@@ -167,6 +167,25 @@ Monitoramento).
    *Risco: Médio (maior superfície; mitigar por fases 4a painel / 4b visão interna).*
 5. **Validação**: pytest + curl ao vivo (B-016..B-027) + teste manual do push.
    Commits em 2 etapas (submódulo → pai) por fase.
+
+### Agenda humanizada (jitter + janela diurna, global)
+
+Vale para **todos** os Monitoramentos e Fontes, só nos presets de intervalo
+(`30m`, `1h`, `2h`, `6h`, `12h`); `diario` (hora escolhida) e `cron` avançado ficam
+como estão, sem janela nem jitter. Lida no momento de montar o trigger (agendar,
+reagendar e restore pós-restart usam a configuração vigente).
+
+| Variável | Padrão | Efeito |
+|---|---|---|
+| `SCRAPER_JITTER_SEGUNDOS` | `300` | Atraso aleatório de 0..N s somado a cada disparo (parâmetro `jitter` do APScheduler; só adia, nunca antecipa). `0` desliga; valor inválido volta ao padrão com aviso no log |
+| `SCRAPER_JANELA_DIURNA` | `07:00-23:00` | Janela `HH:MM-HH:MM` em `America/Sao_Paulo`, intervalo semiaberto (início dispara, fim não). `off`/vazio desliga; formato inválido ou início >= fim desliga com aviso no log |
+
+Com a janela ativa os presets ancoram no **início da janela** (horas = início,
+início+passo, ... enquanto < fim; minuto = minuto do início): `30m` 07:00-22:30
+a cada 30 min; `1h` 07..22h; `2h` 07, 09 ... 21h; `6h` 07, 13, 19h; `12h` 07, 19h.
+Janela desligada = comportamento anterior (24h, alinhado ao relógio de parede).
+O jitter independe da janela. Janelas que cruzam a meia-noite não são suportadas
+(início >= fim desliga a janela).
 
 ## 8. Riscos
 
