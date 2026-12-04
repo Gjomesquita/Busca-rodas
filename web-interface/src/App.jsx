@@ -1,10 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import BuscaAvulsa from './components/BuscaAvulsa';
 import MonitoramentosPanel from './components/MonitoramentosPanel';
 import NotificationSettings from './components/NotificationSettings';
+import AvisoFontes from './components/AvisoFontes';
+import useEstadoFontes from './hooks/useEstadoFontes';
+import { tituloDaAba } from './utils/fontes';
 import './App.css';
 
 function App() {
+  // Sessao expirada de uma fonte: faixa fixa + alerta no titulo da aba
+  const fontes = useEstadoFontes();
+  const tituloBase = useRef(document.title);
+  useEffect(() => {
+    document.title = tituloDaAba(tituloBase.current, fontes);
+  }, [fontes]);
+
   // Abas (desenho de monitoramentos §6): Buscar (Busca Avulsa) e Monitoramentos
   const [activeTab, setActiveTab] = useState('search');
   const [monitoramentoId, setMonitoramentoId] = useState(null);
@@ -63,6 +73,8 @@ function App() {
           </button>
         </div>
       </header>
+
+      <AvisoFontes fontes={fontes} />
 
       <main className="app-main">
         {activeTab === 'search' && <BuscaAvulsa />}

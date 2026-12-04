@@ -22,6 +22,10 @@ self.addEventListener('push', (event) => {
     const data = event.data.json();
     console.log('Push data:', data);
     
+    // Avisos de sessao expirada trazem tag propria (nao sao cobertos por uma
+    // notificacao de ofertas) e `renotify` no lembrete: mesma tag, mas toca de
+    // novo. Sem tag no payload, tudo igual a antes ('new-offers').
+    const extra = data.data || {};
     const options = {
       body: data.body,
       icon: data.icon || '/car-icon.svg',
@@ -30,7 +34,7 @@ self.addEventListener('push', (event) => {
       actions: [
         {
           action: 'view',
-          title: 'Ver Ofertas',
+          title: extra.action_title || 'Ver Ofertas',
           icon: '/car-icon.svg'
         },
         {
@@ -40,7 +44,8 @@ self.addEventListener('push', (event) => {
         }
       ],
       requireInteraction: true,
-      tag: 'new-offers'
+      tag: extra.tag || 'new-offers',
+      renotify: Boolean(extra.renotify)
     };
     
     event.waitUntil(

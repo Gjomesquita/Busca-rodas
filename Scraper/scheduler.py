@@ -243,6 +243,12 @@ class MonitoramentoScheduler:
 
         self.store.registrar_execucao(monitoramento_id, ok=True)
         if falhas:
+            # Falha parcial tambem vai para ultima_falha (gravada DEPOIS do
+            # ok, fica mais recente): uma Fonte bloqueada (ex.: ML exigindo
+            # login) nao pode sumir no log so porque as outras responderam.
+            self.store.registrar_execucao(
+                monitoramento_id, ok=False,
+                mensagem='parcial — ' + '; '.join(falhas))
             print(f"[{tag}] execucao parcial: {len(falhas)} fonte(s) falharam")
         print(f"[{tag}] verificacao {resumo['verificacao_id']} persistida:"
               f" {len(resumo.get('novidades', []))} novidade(s),"

@@ -19,7 +19,26 @@
     },
     "mercadolivre": {
       "base_url": "https://www.mercadolivre.com.br",
-      "search_url": "https://lista.mercadolivre.com.br/veiculos/carros-caminhonetes/{variables}_NoIndex_True_VEHICLE*TYPE_398351?{query}",
+      "search_url": "https://lista.mercadolivre.com.br/veiculos/{categoria}/{variables}_NoIndex_True",
+      "url_variants": {
+        "categoria": ["carros-caminhonetes", "caminhoes"]
+      },
+      "optional_segments": {
+        "marca_seg": {"template": "{marca}/", "slug": true},
+        "ano_seg": {"template": "_YearRange_{ano_min}-{ano_max}", "defaults": {"ano_min": 0, "ano_max": 0}},
+        "preco_seg": {"template": "_PriceRange_{preco_min}-{preco_max}", "defaults": {"preco_min": 0, "preco_max": 0}}
+      },
+      "label": "Mercado Livre",
+      "session": "ml",
+      "renew_hint": "No PC, na pasta Scraper: python ml_sessao.py login",
+      "renew_url": "mlsessao://login",
+      "renew_install_hint": "Primeira vez? No PC, rode Scraper/instalar-protocolo-ml.bat uma vez. O Chrome vai perguntar se pode abrir o link: marque \"sempre permitir\".",
+      "embedded_json": "polycard",
+      "block_hint": "sessao do ML ausente ou expirada: rode `python ml_sessao.py login` no PC",
+      "block_markers": {
+        "url": ["account-verification"],
+        "body_when_empty": ["captcha", "requires JavaScript"]
+      },
       "selectors": {
         "container": ".ui-search-result__wrapper",
         "title": ".poly-component__title, h2",
@@ -33,7 +52,7 @@
         "year": ".poly-attributes_list__item:contains('ano'), .poly-attributes_list__item:contains('20')"
       },
       "location_format": "cidade_estado",
-      "variables_template": "{marca}/{modelo}/_PriceRange_{preco_min}-{preco_max}",
+      "variables_template": "{marca_seg}{modelo_slug}{ano_seg}{preco_seg}",
       "query_template": ""
     },
     "vipleiloes": {
