@@ -7,7 +7,12 @@ import random
 from .pattern_manager import PatternManager
 from typing import Dict, List, Any
 from .info_extract_helper import InfoExtractHelper
+from .ml_polycard import extrair_polycards
 from localizacao import enriquecer_localizacao
+from ml_sessao import carregar_cookies as _cookies_ml
+
+# `session` do padrao do site -> cookies da sessao logada guardada em disco
+_SESSOES = {'ml': _cookies_ml}
 
 
 class FonteBloqueadaError(RuntimeError):
@@ -64,7 +69,9 @@ class AdaptiveScraper:
         try:
             await asyncio.sleep(random.uniform(2, 5))  # delay
 
-            response = requests.get(url, impersonate="chrome110")
+            cookies = self._cookies_da_sessao(pattern)
+            response = requests.get(url, impersonate="chrome110",
+                                    **({'cookies': cookies} if cookies else {}))
 
             if response.status_code == 200:
                 html = response.text
@@ -86,6 +93,12 @@ class AdaptiveScraper:
             return []
 
     @staticmethod
+    def _cookies_da_sessao(pattern: Dict[str, Any]) -> Dict[str, str]:
+        """Cookies da sessao logada, se o padrao pede (`"session": "ml"`)."""
+        carregar = _SESSOES.get(pattern.get("session") or "")
+        return carregar() if carregar else {}
+
+    @staticmethod
     def _checar_bloqueio(site_name: str, pattern: Dict[str, Any], final_url: str,
                          html: str, n_resultados: int) -> None:
         """Levanta FonteBloqueadaError se a resposta e pagina de desafio.
@@ -95,18 +108,19 @@ class AdaptiveScraper:
         pagina nao trouxe nenhum card (listagem real pode citar 'captcha').
         """
         markers = pattern.get("block_markers") or {}
+        dica = (f" — {pattern['block_hint']}" if pattern.get("block_hint") else "")
         url_lower = (final_url or "").lower()
         for marker in markers.get("url", []):
             if marker.lower() in url_lower:
                 raise FonteBloqueadaError(
-                    f"{site_name} bloqueou o acesso (redirect para '{marker}')")
+                    f"{site_name} bloqueou o acesso (redirect para '{marker}'){dica}")
         if n_resultados == 0:
             html_lower = (html or "").lower()
             for marker in markers.get("body_when_empty", []):
                 if marker.lower() in html_lower:
                     raise FonteBloqueadaError(
                         f"{site_name} devolveu pagina de verificacao ('{marker}') "
-                        f"no lugar da listagem")
+                        f"no lugar da listagem{dica}")
 
     def _filter_price_range(self, results: List[Dict[str, Any]], params: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Recorta ofertas fora da faixa de preco do bloco de busca.
@@ -143,6 +157,16 @@ class AdaptiveScraper:
             return results
         
         containers = soup.select(container_selector)
+
+        # Logado, o ML entrega os anuncios como JSON embutido (polycards) e
+        # nao como cards HTML: sem container, tenta o stream.
+        if not containers and pattern.get("embedded_json") == "polycard":
+            for info in extrair_polycards(html):
+                info['site'] = site_name
+                info['modelo'] = model
+                results.append(info)
+            enriquecer_localizacao(results, html, pattern.get("location_format"))
+            return results
 
         for i, container in enumerate(containers):
             info = self.infoExtractHelper._extract_info(container, pattern)

@@ -133,6 +133,27 @@ Nenhum ajuste de parâmetro resolve o bloqueio. Opções:
   fontes. Agora são normalizados para inteiro.
 - URLs dos outros sites inalteradas (diff conferido). Testes: `tests/test_mercadolivre.py`.
 
+### Sessão logada (testado em 2026-12-03) — funciona
+
+Login feito **manualmente** pelo usuário numa janela do Chrome com perfil isolado
+(`python ml_sessao.py login`); o script só lê os cookies depois que a página deixa de pedir
+login e grava `Scraper/data/ml_sessao.json` (fora do git: equivale a uma senha).
+
+- Com esses cookies o **`curl_cffi` recebe a listagem real** (HTTP 200, ~570 KB). Nenhum
+  cabeçalho extra foi necessário; `chrome110` serve.
+- **Mas o HTML mudou:** logado, os anúncios não vêm como cards `.ui-search-result__wrapper`, e sim
+  como JSON embutido (`_n.ctx.s["nr"].q("…")` → objetos `{"id":"POLYCARD", …}`). O extrator novo
+  (`engines/ml_polycard.py`) lê título, preço, local, ano/km, link e foto desse JSON, sem depender
+  de classes CSS. Rodada real: **12 ofertas** (8 Sprinter + 4 Daily), com cidade/UF.
+- Sessão ausente ou expirada: o motor segue anônimo, o ML devolve o desafio e a fonte falha com
+  `FonteBloqueadaError` ("rode `python ml_sessao.py login` no PC").
+- No Docker o login é feito no PC; o arquivo chega ao container pelo volume `./Scraper:/app`.
+
+**Riscos que continuam valendo:** o uso automatizado da conta contraria os termos do ML e pode
+levar a bloqueio da **conta** — por isso a frequência da fonte deve ser baixa (preferir `diario`
+ou `6h`; cada execução faz 1 requisição por categoria e por modelo). A sessão expira e precisa de
+novo login manual de tempos em tempos.
+
 Recomendação: aplicar **A** agora, testar a **API oficial** com um app registrado e, se não houver
 busca disponível, **desativar o ML com aviso** em vez de manter uma fonte que sempre devolve zero.
 Não recomendo tentar contornar o reCAPTCHA.
