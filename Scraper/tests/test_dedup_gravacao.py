@@ -16,6 +16,7 @@ RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, RAIZ)
 
 import db  # noqa: E402
+import migracao_v5  # noqa: E402
 from offer_store import OfferStore  # noqa: E402
 
 
@@ -134,7 +135,7 @@ def test_escrita_deduplicada_nao_dispara_reconciliacao(store, m1):
         store.registrar_verificacao([_oferta('a', preco), _oferta('b')], monitoramento_id=m1)
     conn = db.connect(store.db_path)
     try:
-        assert db._precisa_reconciliar(conn) is False
+        assert migracao_v5.precisa_reconciliar(conn) is False
     finally:
         conn.close()
     antes = _q(store, 'SELECT * FROM oferta_estado ORDER BY id')
@@ -256,3 +257,16 @@ def test_mudanca_de_cidade_sem_uf_nao_herda_uf_antiga(store, m1):
                     ' AND substituido_em IS NULL', _anuncio_id(store, 'a'))
     assert (corrente['localizacao'], corrente['uf'], corrente['cidade']) == (
         'Curitiba, Batel', None, 'Curitiba')
+
+
+def test_entrada_em_outro_monitoramento_herda_uf_do_estado(store, m1):
+    # M2 ve o anuncio sem UF (payload da OLX faltou): a linha de entrada herda
+    # UF/cidade/bairro do estado global, como o proprio estado faria.
+    store.registrar_verificacao([_oferta('a')], monitoramento_id=m1)
+    m2 = store.criar_monitoramento('SUV novo', '1h')
+    store.registrar_verificacao([_oferta('a', uf=None, cidade=None, bairro=None)],
+                                monitoramento_id=m2)
+    entrada = _q(store, 'SELECT o.uf, o.cidade, o.bairro, o.descobridora FROM oferta o'
+                 ' JOIN verificacao v ON v.id = o.verificacao_id'
+                 ' WHERE v.monitoramento_id = ?', m2)
+    assert entrada == [{'uf': 'SP', 'cidade': 'Bauru', 'bairro': 'Centro', 'descobridora': 1}]

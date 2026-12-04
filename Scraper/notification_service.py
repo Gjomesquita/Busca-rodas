@@ -151,7 +151,7 @@ class NotificationService:
         data = {
             "type": "new_offers" if tipo != "reaparecido" else "reappeared",
             "count": count,
-            "offers": new_offers[:5]  # Include first 5 offers in data
+            "offers": self._ofertas_no_payload(new_offers)
         }
         if monitoramento_id is not None:
             # B-018 (Fase 4): deep-link abre a lista do PROPRIO Monitoramento.
@@ -177,6 +177,27 @@ class NotificationService:
                 data["monitoramento_titulo"] = titulo_monitoramento
         
         self.send_notification(title, body, data)
+
+    # Web Push limita o payload a ~4 KB: `data.offers` leva so o necessario
+    _MAX_OFERTAS_PAYLOAD = 5
+    _MAX_TITULO_PAYLOAD = 120
+    _CAMPOS_PAYLOAD = ('anuncio_id', 'titulo', 'preco', 'preco_anterior')
+
+    @classmethod
+    def _ofertas_no_payload(cls, ofertas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Resumo enxuto das primeiras ofertas para `data.offers` do push.
+
+        O clique abre `data.url`; o payload nao precisa de link, site nem
+        localizacao, e o titulo e truncado para nao estourar o limite.
+        """
+        itens = []
+        for oferta in ofertas[:cls._MAX_OFERTAS_PAYLOAD]:
+            item = {c: oferta[c] for c in cls._CAMPOS_PAYLOAD if c in oferta}
+            titulo = item.get('titulo')
+            if isinstance(titulo, str) and len(titulo) > cls._MAX_TITULO_PAYLOAD:
+                item['titulo'] = titulo[:cls._MAX_TITULO_PAYLOAD - 1] + '…'
+            itens.append(item)
+        return itens
 
     @staticmethod
     def _formatar_reais(valor: Any) -> str:
@@ -213,7 +234,7 @@ class NotificationService:
         ]
         if count > 3:
             linhas.append(f"... e mais {count - 3} queda(s)")
-        data = {"type": "price_drop", "count": count, "offers": quedas[:5]}
+        data = {"type": "price_drop", "count": count, "offers": self._ofertas_no_payload(quedas)}
         if monitoramento_id is not None:
             data["url"] = f"/?tab=monitoramentos&monitoramento={monitoramento_id}"
             data["monitoramento_id"] = monitoramento_id

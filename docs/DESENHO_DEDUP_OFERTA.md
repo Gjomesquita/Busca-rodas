@@ -151,7 +151,8 @@ sem observação. `substituido_em` de A é igual a `vigente_desde` de B por cons
 | `data_leilao` | `strip`; `''` → `None` |
 
 O valor normalizado é o que vai para `oferta_estado` **e** para a linha de entrada em
-`oferta`. Assim, comparar no SQL e comparar em Python dão o mesmo resultado. Mudanças
+`oferta` (UF, cidade e bairro ausentes herdam do estado corrente quando a localização
+é a mesma, como em `mesclar_observacao`). Assim, comparar no SQL e comparar em Python dão o mesmo resultado. Mudanças
 reais em `detalhes` (por exemplo `"399 km"` → `"399.000 km"`) continuam sendo mudanças.
 
 ### 5.2 Localização estruturada na coleta (lote 0, implementado antes da deduplicação)
@@ -263,6 +264,11 @@ e `reaparecidos`. Os campos atuais continuam iguais.
 | `n_novidades`, `novidades_nao_vistas`, `ofertas_da_verificacao`, `marcar_todas_vistas`, `listar_verificacoes.novidades` | `descobridora = 1` | **sem mudança** (a linha de entrada continua com `descobridora`) |
 | Exclusão, favorito, Vista, monitoramentos, Busca Avulsa | — | **sem mudança** |
 
+`idx_oferta_capturada` **fica**: mesmo com `oferta` guardando só as linhas de entrada, ele
+serve a paginação do banner (`novidades_nao_vistas`: `ORDER BY capturada_em DESC LIMIT`,
+que sem o índice passa a ordenar numa `TEMP B-TREE`) e o `MAX(capturada_em)` da checagem
+de reconciliação do boot (conferido com `EXPLAIN QUERY PLAN` em 2026-12-03).
+
 A novidade continua mostrando o preço **do momento da descoberta** (linha de entrada).
 A listagem mostra o preço **corrente** (estado). É a mesma diferença que existe hoje
 entre o banner e a tabela.
@@ -277,9 +283,9 @@ entre o banner e a tabela.
    `SCHEMA_VERSION`. `_migrar_v5` carimba 5 **só depois** do backfill, na mesma
    transação.
 3. **Backup não destrutivo**: antes de migrar um banco v4 que já tem verificações,
-   `VACUUM INTO '<raiz>-pre-v5.db'` (nunca sobrescreve; varia o sufixo como em
-   `_arquivar_db_legada`). O original continua no lugar. Banco v4 sem verificações não
-   gera backup.
+   `VACUUM INTO '<raiz>-pre-v5.db'` (nunca sobrescreve; se o backup já existe, ele é
+   reaproveitado, para que uma migração que falha a cada boot não acumule uma cópia por
+   boot). O original continua no lugar. Banco v4 sem verificações não gera backup.
 4. **`_SCHEMA`** passa a incluir as tabelas e índices do §4. Banco novo nasce v5 direto;
    banco v4 recebe as tabelas via `CREATE ... IF NOT EXISTS` do `executescript`.
 5. **`_migrar_v5`** roda em todo boot, depois das migrações anteriores, numa transação
@@ -302,10 +308,12 @@ entre o banner e a tabela.
    é uma linha de `oferta` por verificação.
 7. Bancos v1–v3 (como o banco do ar hoje) continuam sendo arquivados e nascem **v5**
    direto, sem passar pela v4.
-8. **Código**: `Scraper/db.py` (`_precisa_backup_pre_v5`, `_backup_pre_v5`,
-   `_migrar_v5`, `_precisa_reconciliar`, `_sincronizar_presenca`, `_sincronizar_estados`,
-   `_semear_estado_corrente`) e `Scraper/estado_oferta.py` (normalização, comparação e
-   `aplicar_observacao`, que o lote 4 reutiliza na gravação).
+8. **Código**: `Scraper/migracao_v5.py` (`precisa_backup_pre_v5`, `backup_pre_v5`,
+   `migrar_v5`, `precisa_reconciliar`, `_sincronizar_presenca`, `_sincronizar_estados`,
+   `_semear_estado_corrente`), `Scraper/sqlite_util.py` (versão do schema e `VACUUM INTO`
+   com o caminho escapado) e `Scraper/estado_oferta.py` (normalização, comparação e
+   `aplicar_observacao`, que o lote 4 reutiliza na gravação). O `db.py` só chama
+   `migracao_v5` em `init_db`.
 9. **Medição** (banco v4 montado com os dados reais copiados: 45.133 ofertas, 593
    anúncios): migração em ~1,9 s; segundo boot em 24 ms; 593 presenças e 593 estados
    correntes; preço do estado corrente igual ao da oferta mais recente em 593 de 593;
@@ -418,7 +426,8 @@ sequenciais.
    internos da página a UF vem vazia, e na seguinte volta. Na chave de estado isso
    alternaria `SP` → `None` → `SP`. *Mitigação no lote 4*: UF ausente na verificação
    não substitui uma UF já conhecida do estado corrente (é tratada como "não
-   observada", não como mudança).
+   observada", não como mudança), desde que a localização seja a mesma: com outra
+   localização a UF antiga não vale e fica vazia.
 3. **Queda falsa por erro de extração**: um preço lido errado gera push de queda (e de
    alta silenciosa depois). *Mitigação*: volume baixo (~1 a cada 2 dias); se incomodar,
    aplicar um piso percentual (já avaliado na D8).

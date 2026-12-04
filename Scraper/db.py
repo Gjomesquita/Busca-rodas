@@ -20,8 +20,12 @@ vazio, ja com o Monitoramento padrao semeado a partir de parameters.json.
 
 Da v4 em diante o banco migra NO LUGAR (docs/DESENHO_DEDUP_OFERTA.md,
 secao 10): a fronteira do arquivamento e fixa (_VERSAO_MONITORAMENTOS) e
-cada migracao carimba a propria versao (_carimbar_versao), de modo que
+cada migracao carimba a propria versao (sqlite_util.carimbar_versao), de modo que
 subir SCHEMA_VERSION nunca zera um banco com dados.
+
+A migracao v4 -> v5 (presenca + estado da oferta) vive em migracao_v5.py e os
+helpers de versao/backup em sqlite_util.py; este modulo cuida de conexao, schema
+e migracoes simples.
 """
 
 import json
@@ -30,7 +34,8 @@ import sqlite3
 import threading
 from datetime import datetime
 
-import estado_oferta  # modulo local, so stdlib (normalizacao do estado — v5)
+import migracao_v5  # modulo local: migracao v4 -> v5 (presenca + estado da oferta)
+import sqlite_util  # modulo local: helpers de versao e backup do schema
 
 _DEFAULT_PATH = os.path.join(os.path.dirname(__file__), 'data', 'ofertas.db')
 _PARAMETERS_PATH = os.path.join(os.path.dirname(__file__), 'config', 'parameters.json')
@@ -162,9 +167,6 @@ CREATE INDEX IF NOT EXISTS idx_oferta_estado_anuncio
 
 SCHEMA_VERSION = 5
 
-# Versao em que entram presenca + estado da oferta (lote 2 da deduplicacao)
-_VERSAO_DEDUP = 5
-
 # Fronteira do arquivamento (Q10): so bancos ANTERIORES aos Monitoramentos
 # sao arquivados e recriados. Da v4 em diante o banco migra no lugar —
 # subir SCHEMA_VERSION nunca pode zerar dados (docs/DESENHO_DEDUP_OFERTA.md,
@@ -207,9 +209,9 @@ def init_db(db_path=None, seed_config_path=None):
         _arquivar_db_legada(path)
         banco_novo = True
     else:
-        banco_novo = not _tabela_existe(path, 'verificacao')
-        if _precisa_backup_pre_v5(path):
-            _backup_pre_v5(path)
+        banco_novo = not sqlite_util.tabela_existe(path, 'verificacao')
+        if migracao_v5.precisa_backup_pre_v5(path):
+            migracao_v5.backup_pre_v5(path)
 
     conn = connect(path)
     try:
@@ -233,33 +235,7 @@ def init_db(db_path=None, seed_config_path=None):
         if banco_novo:
             _semear_monitoramento_padrao(conn, seed_config_path)
         conn.commit()
-        _migrar_v5(conn)
-    finally:
-        conn.close()
-
-
-def _tabela_existe(path, nome):
-    conn = sqlite3.connect(path)
-    try:
-        row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (nome,)
-        ).fetchone()
-        return row is not None
-    finally:
-        conn.close()
-
-
-def _versao_schema(path):
-    """Versao registrada no schema_info (1 se a tabela ainda nao existe)."""
-    conn = sqlite3.connect(path)
-    try:
-        tem_tabela = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_info'"
-        ).fetchone() is not None
-        if not tem_tabela:
-            return 1
-        row = conn.execute('SELECT MAX(version) AS v FROM schema_info').fetchone()
-        return row[0] if row and row[0] is not None else 1
+        migracao_v5.migrar_v5(conn)
     finally:
         conn.close()
 
@@ -273,24 +249,9 @@ def _e_db_legada(path):
     """
     if not os.path.exists(path):
         return False
-    if not _tabela_existe(path, 'verificacao'):
+    if not sqlite_util.tabela_existe(path, 'verificacao'):
         return False
-    return _versao_schema(path) < _VERSAO_MONITORAMENTOS
-
-
-def _vacuum_into(path, destino):
-    """Copia consistente de `path` para `destino` (arquivo novo).
-
-    Aspas simples no caminho (ex.: pasta "d'ir") quebravam o SQL do VACUUM
-    INTO; por isso o caminho e escapado. Parametro vinculado nao e portavel
-    para VACUUM INTO, entao o caminho vem do proprio processo, nao de input.
-    """
-    seguro = destino.replace('\\', '/').replace("'", "''")
-    src = sqlite3.connect(path)
-    try:
-        src.execute(f"VACUUM INTO '{seguro}'")
-    finally:
-        src.close()
+    return sqlite_util.versao_schema(path) < _VERSAO_MONITORAMENTOS
 
 
 def _caminho_arquivo(path):
@@ -315,7 +276,7 @@ def _arquivar_db_legada(path):
         raiz, ext = os.path.splitext(arquivo)
         arquivo = f"{raiz}-{n}{ext}"
 
-    _vacuum_into(path, arquivo)
+    sqlite_util.vacuum_into(path, arquivo)
 
     for sufixo in ('', '-wal', '-shm'):
         try:
@@ -383,7 +344,7 @@ def _migrar_v2(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS idx_anuncio_excluido ON anuncio(excluido, ultimo_visto DESC)'
     )
-    _carimbar_versao(conn, 2)
+    sqlite_util.carimbar_versao(conn, 2)
 
 
 def _migrar_v3(conn):
@@ -396,7 +357,7 @@ def _migrar_v3(conn):
         'CREATE INDEX IF NOT EXISTS idx_oferta_anuncio_capturada'
         ' ON oferta(anuncio_id, capturada_em DESC, id DESC)'
     )
-    _carimbar_versao(conn, 3)
+    sqlite_util.carimbar_versao(conn, 3)
 
 
 def _migrar_v4(conn):
@@ -409,7 +370,7 @@ def _migrar_v4(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS idx_verificacao_monitoramento ON verificacao(monitoramento_id)'
     )
-    _carimbar_versao(conn, 4)
+    sqlite_util.carimbar_versao(conn, 4)
 
 
 def _migrar_colunas_localizacao(conn):
@@ -424,186 +385,3 @@ def _migrar_colunas_localizacao(conn):
         conn.execute('ALTER TABLE oferta ADD COLUMN cidade TEXT')
     if 'bairro' not in colunas:
         conn.execute('ALTER TABLE oferta ADD COLUMN bairro TEXT')
-
-
-def _carimbar_versao(conn, versao):
-    """Registra que o banco chegou a `versao` — sem nunca rebaixar.
-
-    Cada migracao carimba a PROPRIA versao: carimbar SCHEMA_VERSION faria
-    uma migracao antiga declarar pronta uma mudanca que ainda nao rodou.
-    """
-    conn.execute('UPDATE schema_info SET version = ? WHERE version < ?', (versao, versao))
-
-
-# ------------------------------------------------------------------
-# v5 — presenca por Monitoramento + estado da oferta
-# (docs/DESENHO_DEDUP_OFERTA.md, secoes 4 e 10)
-# ------------------------------------------------------------------
-
-def _precisa_backup_pre_v5(path):
-    """Banco v4 COM verificacoes que ainda nao passou pela v5."""
-    if not os.path.exists(path) or not _tabela_existe(path, 'verificacao'):
-        return False
-    if not (_VERSAO_MONITORAMENTOS <= _versao_schema(path) < _VERSAO_DEDUP):
-        return False
-    conn = sqlite3.connect(path)
-    try:
-        return conn.execute('SELECT 1 FROM verificacao LIMIT 1').fetchone() is not None
-    finally:
-        conn.close()
-
-
-def _backup_pre_v5(path):
-    """Copia consistente NAO destrutiva antes da migracao v5 (`*-pre-v5.db`).
-
-    O original continua no lugar e e migrado em seguida; o backup e o
-    plano B de rollback (secao 12). Nunca sobrescreve um backup anterior.
-    """
-    raiz, ext = os.path.splitext(path)
-    destino = f'{raiz}-pre-v5{ext}'
-    n = 2
-    while os.path.exists(destino):
-        destino = f'{raiz}-pre-v5-{n}{ext}'
-        n += 1
-    _vacuum_into(path, destino)
-    return destino
-
-
-def _versao_conn(conn):
-    row = conn.execute('SELECT MAX(version) AS v FROM schema_info').fetchone()
-    return row['v'] if row and row['v'] is not None else 1
-
-
-def _migrar_v5(conn):
-    """v4 -> v5 e reconciliacao a cada boot, numa transacao unica.
-
-    Na migracao (versao < 5): semeia a presenca e o estado CORRENTE de cada
-    anuncio a partir das ofertas existentes (D4: sem converter historico)
-    e so entao carimba 5. Em boots seguintes: se ha ofertas gravadas depois
-    da ultima sincronizacao (codigo pre-lote 4, ou rollback para a v4),
-    aplica a mesma regra a elas. Falha = rollback: versao e tabelas novas
-    ficam como estavam e o boot seguinte tenta de novo.
-    """
-    if conn.in_transaction:
-        conn.commit()
-    conn.execute('BEGIN IMMEDIATE')
-    try:
-        migrando = _versao_conn(conn) < _VERSAO_DEDUP
-        if migrando or _precisa_reconciliar(conn):
-            _sincronizar_presenca(conn)
-            _sincronizar_estados(conn)
-        if migrando:
-            _carimbar_versao(conn, _VERSAO_DEDUP)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-
-
-def _precisa_reconciliar(conn):
-    """Ha oferta mais nova que a ultima presenca sincronizada? (barato)"""
-    row = conn.execute(
-        "SELECT (SELECT MAX(capturada_em) FROM oferta) AS ult_oferta,"
-        " (SELECT MAX(ultima_vez) FROM anuncio_monitoramento) AS ult_presenca"
-    ).fetchone()
-    if row['ult_oferta'] is None:
-        return False
-    return row['ult_presenca'] is None or row['ult_oferta'] > row['ult_presenca']
-
-
-def _sincronizar_presenca(conn):
-    """Upsert da presenca a partir de oferta x verificacao (idempotente).
-
-    ultimo_preco = preco nao nulo mais recente do par; so substitui o
-    gravado quando a observacao e mais nova que a ultima sincronizada.
-    `WHERE true`: exigido pelo SQLite para upsert com INSERT ... SELECT.
-    """
-    conn.execute(
-        """
-        INSERT INTO anuncio_monitoramento
-            (monitoramento_id, anuncio_id, primeira_vez, ultima_vez, ultimo_preco)
-        SELECT v.monitoramento_id, o.anuncio_id,
-               MIN(o.capturada_em), MAX(o.capturada_em),
-               (SELECT o2.preco FROM oferta o2
-                JOIN verificacao v2 ON v2.id = o2.verificacao_id
-                WHERE o2.anuncio_id = o.anuncio_id
-                  AND v2.monitoramento_id = v.monitoramento_id
-                  AND o2.preco IS NOT NULL
-                ORDER BY o2.capturada_em DESC, o2.id DESC LIMIT 1)
-        FROM oferta o
-        JOIN verificacao v ON v.id = o.verificacao_id
-        WHERE true
-        GROUP BY v.monitoramento_id, o.anuncio_id
-        ON CONFLICT (monitoramento_id, anuncio_id) DO UPDATE SET
-            primeira_vez = MIN(anuncio_monitoramento.primeira_vez, excluded.primeira_vez),
-            ultimo_preco = CASE
-                WHEN excluded.ultima_vez > anuncio_monitoramento.ultima_vez
-                THEN COALESCE(excluded.ultimo_preco, anuncio_monitoramento.ultimo_preco)
-                ELSE anuncio_monitoramento.ultimo_preco END,
-            ultima_vez = MAX(anuncio_monitoramento.ultima_vez, excluded.ultima_vez)
-        """
-    )
-
-
-_COLUNAS_OBSERVACAO = ('o.id, o.preco, o.localizacao, o.uf, o.detalhes, o.data_leilao,'
-                       ' o.cidade, o.bairro, o.capturada_em')
-
-
-def _sincronizar_estados(conn):
-    """Estado de cada anuncio com oferta mais nova que o estado gravado.
-
-    Sem estado ainda -> semeia so o CORRENTE (D4). Com estado corrente ->
-    aplica, em ordem, as ofertas posteriores a visto_ate (historico daqui
-    para frente).
-    """
-    pendentes = conn.execute(
-        """
-        SELECT m.anuncio_id, e.visto_ate
-        FROM (SELECT anuncio_id, MAX(capturada_em) AS ultima
-              FROM oferta GROUP BY anuncio_id) m
-        LEFT JOIN oferta_estado e
-               ON e.anuncio_id = m.anuncio_id AND e.substituido_em IS NULL
-        WHERE e.id IS NULL OR e.visto_ate < m.ultima
-        """
-    ).fetchall()
-    for p in pendentes:
-        if p['visto_ate'] is None:
-            _semear_estado_corrente(conn, p['anuncio_id'])
-            continue
-        novas = conn.execute(
-            f'SELECT {_COLUNAS_OBSERVACAO} FROM oferta o'
-            ' WHERE o.anuncio_id = ? AND o.capturada_em > ?'
-            ' ORDER BY o.capturada_em, o.id',
-            (p['anuncio_id'], p['visto_ate'])
-        ).fetchall()
-        for obs in novas:
-            estado_oferta.aplicar_observacao(
-                conn, p['anuncio_id'], estado_oferta.estado_da_oferta(dict(obs)),
-                obs['capturada_em'])
-
-
-def _semear_estado_corrente(conn, anuncio_id):
-    """Estado corrente = sequencia final de ofertas iguais (D4: so ele).
-
-    vigente_desde = 1a oferta da sequencia final; visto_ate = a mais recente;
-    os valores sao dobrados em ordem (UF nao observada herda a anterior).
-    """
-    linhas = conn.execute(
-        f'SELECT {_COLUNAS_OBSERVACAO} FROM oferta o WHERE o.anuncio_id = ?'
-        ' ORDER BY o.capturada_em DESC, o.id DESC',
-        (anuncio_id,)
-    ).fetchall()
-    if not linhas:
-        return
-    observacoes = [(estado_oferta.estado_da_oferta(dict(r)), r['capturada_em']) for r in linhas]
-    mais_recente = observacoes[0][0]
-    inicio = 0
-    while (inicio + 1 < len(observacoes)
-           and estado_oferta.mesmo_estado(mais_recente, observacoes[inicio + 1][0])):
-        inicio += 1
-    sequencia = list(reversed(observacoes[:inicio + 1]))   # da mais antiga a mais nova
-    estado = sequencia[0][0]
-    for obs, _ in sequencia[1:]:
-        estado = estado_oferta.mesclar_observacao(estado, obs)
-    estado_oferta.inserir_estado(conn, anuncio_id, estado,
-                                 vigente_desde=sequencia[0][1], visto_ate=sequencia[-1][1])

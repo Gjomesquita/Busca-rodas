@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import db  # noqa: E402
+import migracao_v5  # noqa: E402
 
 T = {i: f'2026-11-{i:02d}T10:00:00' for i in range(1, 29)}
 
@@ -186,7 +187,7 @@ def test_migracao_falha_e_atomica(banco, monkeypatch):
     def quebra(*_a, **_k):
         raise RuntimeError('falha simulada no meio da migracao')
 
-    monkeypatch.setattr(db, '_semear_estado_corrente', quebra)
+    monkeypatch.setattr(migracao_v5, '_semear_estado_corrente', quebra)
     with pytest.raises(RuntimeError):
         db.init_db(banco.path)
 
@@ -198,6 +199,22 @@ def test_migracao_falha_e_atomica(banco, monkeypatch):
     db.init_db(banco.path)                                                # segunda tentativa
     assert _versao(banco.path) == 5
     assert _q(banco.path, 'SELECT COUNT(*) AS n FROM anuncio_monitoramento')[0]['n'] == 1
+
+
+def test_migracao_que_falha_a_cada_boot_nao_acumula_backups(banco, tmp_path, monkeypatch):
+    a = banco.anuncio('a')
+    banco.oferta(banco.m1, a, 1)
+    banco.fechar()
+
+    def quebra(*_a, **_k):
+        raise RuntimeError('falha simulada')
+
+    monkeypatch.setattr(migracao_v5, '_semear_estado_corrente', quebra)
+    for _ in range(3):
+        with pytest.raises(RuntimeError):
+            db.init_db(banco.path)
+
+    assert [f for f in os.listdir(str(tmp_path)) if 'pre-v5' in f] == ['ofertas-pre-v5.db']
 
 
 # ------------------------------------------------------------------

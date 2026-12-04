@@ -199,10 +199,16 @@ class OfferStore:
         estado = estado_oferta.estado_da_oferta(oferta)
         anuncio_id, reaparecido = self._upsert_anuncio(
             conn, link, oferta, estado, monitoramento_id, agora)
+        # A linha de entrada em `oferta` e o estado global contam a mesma
+        # historia: UF, cidade e bairro ausentes herdam do estado corrente
+        # (mesma localizacao), como em aplicar_observacao.
+        corrente = estado_oferta.ler_estado_corrente(conn, anuncio_id)
+        estado_gravado = (estado_oferta.mesclar_observacao(corrente, estado)
+                          if corrente else estado)
         descobridora, queda = self._registrar_presenca(
-            conn, verificacao_id, monitoramento_id, anuncio_id, link, oferta, estado,
-            agora, primeira_execucao, reaparecido)
-        estado_oferta.aplicar_observacao(conn, anuncio_id, estado, agora)
+            conn, verificacao_id, monitoramento_id, anuncio_id, link, oferta,
+            estado_gravado, agora, primeira_execucao, reaparecido)
+        estado_oferta.aplicar_observacao(conn, anuncio_id, estado, agora, corrente=corrente)
 
         novidade = self._resumo(anuncio_id, link, oferta, estado) if descobridora else None
         # return unificado: uma oferta pode ser novidade E reaparecido ao
