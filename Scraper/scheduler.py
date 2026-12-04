@@ -12,17 +12,24 @@
 - B-017/Q17: preset aplica ao pacote inteiro; `diario` roda todos os
   parametros juntos na hora escolhida (trigger CronTrigger alinhado ao
   relogio — o restore apos restart recomeca no mesmo horario de parede).
+- Agenda humanizada (global, todas as fontes): jitter (SCRAPER_JITTER_SEGUNDOS,
+  padrao 300) e janela diurna (SCRAPER_JANELA_DIURNA, padrao 07:00-23:00 em
+  America/Sao_Paulo) nos presets de intervalo; `diario` e `cron` ficam como estao.
 - B-018: push por execucao do Monitoramento (copy "N novidade(s) em
   '<titulo>'"), respeitando `notificar`.
 - B-026: falha de execucao registrada em `ultima_falha` — SEM push (Q13).
 - B-022: execucao so roda monitoramento Ativo (estado re-checado no disparo).
 """
 import asyncio
+import logging
+import os
+import re
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from apscheduler.jobstores.base import JobLookupError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.combining import OrTrigger
 from apscheduler.triggers.cron import CronTrigger
 
 from engines.adaptive_scraper import AdaptiveScraper
@@ -32,6 +39,120 @@ from offer_store import OfferStore
 
 TZ = 'America/Sao_Paulo'
 
+logger = logging.getLogger(__name__)
+
+
+JITTER_PADRAO_SEGUNDOS = 300
+JANELA_PADRAO = '07:00-23:00'
+
+# passo (em minutos) de cada preset de intervalo
+_PASSO_PRESET_MIN = {'30m': 30, '1h': 60, '2h': 120, '6h': 360, '12h': 720}
+
+
+def _jitter_segundos() -> int:
+    """Jitter global (env SCRAPER_JITTER_SEGUNDOS; 0 desliga).
+
+    Vale para os presets de intervalo; o APScheduler soma um atraso
+    aleatorio de 0..jitter segundos ao disparo. Valor invalido -> padrao.
+    """
+    bruto = os.getenv('SCRAPER_JITTER_SEGUNDOS')
+    if bruto is None or not bruto.strip():
+        return JITTER_PADRAO_SEGUNDOS
+    try:
+        valor = int(bruto.strip())
+        if valor < 0:
+            raise ValueError
+        return valor
+    except ValueError:
+        logger.warning(
+            "SCRAPER_JITTER_SEGUNDOS invalido (%r) — usando padrao de %ds",
+            bruto, JITTER_PADRAO_SEGUNDOS)
+        return JITTER_PADRAO_SEGUNDOS
+
+
+def _janela_diurna() -> Optional[Tuple[int, int]]:
+    """Janela diurna global (env SCRAPER_JANELA_DIURNA='HH:MM-HH:MM').
+
+    Retorna (inicio, fim) em minutos desde 00:00, intervalo semiaberto
+    [inicio, fim). `off`/vazio desliga; formato invalido ou inicio >= fim
+    desliga com aviso (nunca derruba o app).
+    """
+    bruto = os.getenv('SCRAPER_JANELA_DIURNA')
+    if bruto is None:
+        bruto = JANELA_PADRAO
+    bruto = bruto.strip()
+    if bruto == '' or bruto.lower() == 'off':
+        return None
+    m = re.fullmatch(r'(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})', bruto)
+    if m:
+        h1, m1, h2, m2 = (int(g) for g in m.groups())
+        if h1 <= 23 and h2 <= 23 and m1 <= 59 and m2 <= 59:
+            inicio, fim = h1 * 60 + m1, h2 * 60 + m2
+            if inicio < fim:
+                return inicio, fim
+    logger.warning(
+        "SCRAPER_JANELA_DIURNA invalida (%r; esperado 'HH:MM-HH:MM' com "
+        "inicio < fim) — janela diurna desligada", bruto)
+    return None
+
+
+def _trigger_preset_na_janela(passo_min: int, janela: Tuple[int, int],
+                              timezone: str, jitter: int):
+    """Disparos = inicio, inicio+passo, ... enquanto < fim (mesmo dia).
+
+    Agrupa por minuto e junta grupos com as mesmas horas num unico
+    CronTrigger; so cai em OrTrigger quando nao ha expressao cron unica
+    (ex.: 30m com janela iniciando em minuto desalinhado do fim).
+    """
+    inicio, fim = janela
+    grupos: Dict[int, List[int]] = {}
+    for t in range(inicio, fim, passo_min):
+        grupos.setdefault(t % 60, []).append(t // 60)
+    por_horas: Dict[Tuple[int, ...], List[int]] = {}
+    for minuto, horas in grupos.items():
+        por_horas.setdefault(tuple(sorted(set(horas))), []).append(minuto)
+    triggers = [
+        CronTrigger(hour=','.join(map(str, horas)),
+                    minute=','.join(map(str, sorted(minutos))),
+                    timezone=timezone, jitter=jitter or None)
+        for horas, minutos in por_horas.items()
+    ]
+    if len(triggers) == 1:
+        return triggers[0]
+    return OrTrigger(triggers, jitter=jitter or None)
+
+
+def _hhmm(minutos: int) -> str:
+    return f'{minutos // 60:02d}:{minutos % 60:02d}'
+
+
+def agenda_info() -> Dict[str, Any]:
+    """Agenda vigente (janela, jitter e disparos diarios de cada preset).
+
+    Fonte unica para o front montar os rotulos de frequencia: editar
+    SCRAPER_JANELA_DIURNA / SCRAPER_JITTER_SEGUNDOS muda as frases sem tocar
+    em codigo. `horarios` e None quando a janela esta desligada (presets
+    seguem o relogio de parede, 24h).
+    """
+    janela = _janela_diurna()
+    presets = {
+        preset: {
+            'passo_minutos': passo,
+            'horarios': [_hhmm(t) for t in range(janela[0], janela[1], passo)]
+            if janela else None,
+        }
+        for preset, passo in _PASSO_PRESET_MIN.items()
+    }
+    return {
+        'janela': {
+            'ativa': janela is not None,
+            'inicio': _hhmm(janela[0]) if janela else None,
+            'fim': _hhmm(janela[1]) if janela else None,
+        },
+        'jitter_segundos': _jitter_segundos(),
+        'presets': presets,
+    }
+
 
 def _trigger_de_frequencia(frequencia: str, hora_diario: Optional[str] = None,
                            cron: Optional[str] = None,
@@ -39,20 +160,27 @@ def _trigger_de_frequencia(frequencia: str, hora_diario: Optional[str] = None,
     """B-017: trigger do job a partir do preset do Monitoramento.
 
     `cron` (avançado opcional, coluna derivada) tem prioridade sobre o
-    preset quando preenchido; presets ficam alinhados ao relogio de parede.
+    preset quando preenchido. Presets de intervalo recebem jitter global e,
+    com a janela diurna ativa, ancoram no inicio dela (ex.: 6h -> 07/13/19);
+    com a janela desligada, ficam alinhados ao relogio de parede como antes.
+    `diario` e `cron` nao sofrem janela nem jitter.
     """
     if cron:
         return CronTrigger.from_crontab(cron, timezone=timezone)
-    if frequencia == '30m':
-        return CronTrigger(minute='*/30', timezone=timezone)
-    if frequencia == '1h':
-        return CronTrigger(minute=0, timezone=timezone)
-    if frequencia == '2h':
-        return CronTrigger(hour='*/2', minute=0, timezone=timezone)
-    if frequencia == '6h':
-        return CronTrigger(hour='*/6', minute=0, timezone=timezone)
-    if frequencia == '12h':
-        return CronTrigger(hour='*/12', minute=0, timezone=timezone)
+    if frequencia in _PASSO_PRESET_MIN:
+        jitter = _jitter_segundos()
+        janela = _janela_diurna()
+        if janela is not None:
+            return _trigger_preset_na_janela(
+                _PASSO_PRESET_MIN[frequencia], janela, timezone, jitter)
+        j = jitter or None
+        if frequencia == '30m':
+            return CronTrigger(minute='*/30', timezone=timezone, jitter=j)
+        if frequencia == '1h':
+            return CronTrigger(minute=0, timezone=timezone, jitter=j)
+        hora = {'2h': 2, '6h': 6, '12h': 12}[frequencia]
+        return CronTrigger(hour=f'*/{hora}', minute=0, timezone=timezone,
+                           jitter=j)
     if frequencia == 'diario':
         if not (isinstance(hora_diario, str) and len(hora_diario) == 5
                 and hora_diario[2] == ':' and hora_diario[:2].isdigit()

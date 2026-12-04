@@ -12,7 +12,7 @@ from difference_detector import DifferenceDetector
 from offer_store import OfferStore, REFERENCIA_NAO_INFORMADA
 from engines.adaptive_scraper import AdaptiveScraper
 from engines.pattern_manager import PatternManager
-from scheduler import get_monitoramento_scheduler, FONTES
+from scheduler import get_monitoramento_scheduler, FONTES, agenda_info
 from fonte_estado import situacao_fonte
 from ml_sessao import status_sessao
 
@@ -576,6 +576,12 @@ async def favorito_no_monitoramento(monitoramento_id: int, payload: Dict[str, An
 async def exclusao_no_monitoramento(monitoramento_id: int, payload: Dict[str, Any]):
     """B-021: exclusao escopada (corpo: anuncio_id + excluido)."""
     return _marcacao_escopada(monitoramento_id, payload, 'excluido')
+
+
+@app.get("/agenda")
+async def get_agenda():
+	"""Janela diurna, jitter e disparos de cada preset (rotulos do front)."""
+	return agenda_info()
 
 
 # Scheduler multi-monitoramento (Fase 2 — aposenta /cron/start e

@@ -73,4 +73,5 @@ docker compose logs -f web        # follow web logs
 ## Additional Information
 
 - For details on the scraper, refer to `Scraper/README.txt`.
+- Scheduler pacing (env vars `SCRAPER_JITTER_SEGUNDOS`, `SCRAPER_JANELA_DIURNA`): see "Agenda humanizada" in `docs/DESENHO_MONITORAMENTOS.md`.
 - Notification setup: see `NOTIFICATIONS_README.md`.
