@@ -178,6 +178,21 @@ Aguardando reflexão mais profunda do usuário. Recomendação inicial: **Cenár
 
 ---
 
+## 8. 🗜️ Deduplicação de oferta (implementada — acompanhar em produção)
+
+**Origem**: `docs/DESENHO_DEDUP_OFERTA.md` (decisões D1–D8 do usuário, 2026-11-30).
+
+**Estado**: lotes 0–7 implementados e revisados (2026-12-03) no branch `feat/dedup-oferta` (schema v5, presença por Monitoramento, estado da oferta, gravação deduplicada, cascata, push de queda de preço). No banco medido, ~97% das linhas de `oferta` repetiam o estado anterior; com a deduplicação, uma verificação sem mudanças não grava nenhuma linha nova em `oferta`.
+
+**Ao subir para produção**:
+- O banco do ar hoje ainda é v3: no primeiro boot ele é **arquivado** (`ofertas-v2.db`) e nasce v5 vazio (Q10). Bancos v4 com dados migram no lugar, com backup `ofertas-pre-v5.db` (reaproveitado se já existir, para não acumular cópias se a migração falhar a cada boot).
+- Acompanhar por ~1 semana: estados novos por dia (alto = campo ruidoso na chave de estado, risco 1/2 do desenho) e quedas de preço por dia (alto = erro de extração de preço, risco 3).
+- Rollback: código anterior roda sobre o banco v5 (preço atual fica o da descoberta até voltar); ou restaurar o backup `-pre-v5`.
+
+**Questão em aberto**: se as quedas falsas incomodarem, aplicar um piso percentual (avaliado e adiado na D8).
+
+---
+
 ## Histórico
 
 | Data | Notas |
@@ -185,3 +200,5 @@ Aguardando reflexão mais profunda do usuário. Recomendação inicial: **Cenár
 | 2026-07-07 | Sessão de domain modeling inicial — perguntas abertas registradas |
 | 2026-10-21 | Sessão de grill (aba Ofertas): backlog de normalização de localização/UF (seção 6); SQLite decidido para o histórico de ofertas |
 | 2026-11-05 | Exclusão de ofertas aprovada (`DESENHO_EXCLUSAO_OFERTAS.md`); detecção automática de fechamento virou backlog (seção 7) |
+| 2026-11-30 | Deduplicação de oferta (`DESENHO_DEDUP_OFERTA.md`): schema v5, presença por Monitoramento, estado da oferta e push de queda de preço implementados; acompanhamento pós-deploy na seção 8 |
+| 2026-12-03 | Revisão do PR de deduplicação: link repetido na verificação, UF ao mudar de cidade, push sem preço, migração v5 em `migracao_v5.py`, backup reaproveitado, payload do push enxuto; detalhes em `DESENHO_DEDUP_OFERTA.md` §15 |

@@ -134,3 +134,91 @@ def test_init_db_v2_e_idempotente(db_path):
     conn.close()
     assert colunas.count('excluido') == 1
     assert colunas.count('excluido_em') == 1
+
+
+# ------------------------------------------------------------------
+# Lote 1 da deduplicacao (docs/DESENHO_DEDUP_OFERTA.md, secao 10):
+# subir SCHEMA_VERSION nao pode arquivar bancos v4, e cada migracao
+# carimba a PROPRIA versao.
+# ------------------------------------------------------------------
+
+def _banco_v4_com_dados(path):
+    """Banco no schema v4 (o atual) com 1 anuncio, 1 verificacao e 1 oferta."""
+    db.init_db(path)
+    conn = db.connect(path)
+    mid = conn.execute('SELECT id FROM monitoramento').fetchone()['id']
+    vid = conn.execute(
+        "INSERT INTO verificacao (iniciada_em, monitoramento_id) VALUES ('2026-11-01T10:00:00', ?)",
+        (mid,)).lastrowid
+    aid = conn.execute(
+        "INSERT INTO anuncio (link, titulo, site, primeira_vez, ultimo_visto)"
+        " VALUES ('https://x.com/a', 'A', 'olx', '2026-11-01', '2026-11-01')").lastrowid
+    conn.execute(
+        "INSERT INTO oferta (anuncio_id, verificacao_id, preco, capturada_em)"
+        " VALUES (?, ?, 1000, '2026-11-01T10:00:00')", (aid, vid))
+    conn.commit()
+    conn.close()
+
+
+def test_banco_v4_nao_e_arquivado_quando_schema_sobe(tmp_path, monkeypatch):
+    path = str(tmp_path / 'v4.db')
+    _banco_v4_com_dados(path)
+    monkeypatch.setattr(db, 'SCHEMA_VERSION', 5)   # simula o codigo da v5
+
+    assert db._e_db_legada(path) is False
+    db.init_db(path)
+
+    conn = db.connect(path)
+    links = [r['link'] for r in conn.execute('SELECT link FROM anuncio')]
+    n_oferta = conn.execute('SELECT COUNT(*) AS n FROM oferta').fetchone()['n']
+    n_monit = conn.execute('SELECT COUNT(*) AS n FROM monitoramento').fetchone()['n']
+    conn.close()
+    assert links == ['https://x.com/a']       # dados no lugar, nao zerados
+    assert n_oferta == 1
+    assert n_monit == 1                        # sem re-seed
+    assert [f for f in os.listdir(str(tmp_path)) if '-v2' in f] == []   # nada arquivado
+
+
+def test_migracoes_antigas_carimbam_versao_propria(db_path, monkeypatch):
+    db.init_db(db_path)
+    monkeypatch.setattr(db, 'SCHEMA_VERSION', 5)
+    conn = db.connect(db_path)
+
+    def versao():
+        return conn.execute('SELECT MAX(version) AS v FROM schema_info').fetchone()['v']
+
+    conn.execute('UPDATE schema_info SET version = 1')
+    db._migrar_v2(conn)
+    assert versao() == 2          # antes: carimbava SCHEMA_VERSION (5)
+    db._migrar_v3(conn)
+    assert versao() == 3
+    db._migrar_v4(conn)
+    assert versao() == 4
+    conn.close()
+
+
+def test_migracoes_nao_rebaixam_versao_maior(db_path, monkeypatch):
+    db.init_db(db_path)
+    monkeypatch.setattr(db, 'SCHEMA_VERSION', 5)
+    conn = db.connect(db_path)
+    conn.execute('UPDATE schema_info SET version = 5')
+    db._migrar_v2(conn)
+    db._migrar_v3(conn)
+    db._migrar_v4(conn)
+    assert conn.execute('SELECT MAX(version) AS v FROM schema_info').fetchone()['v'] == 5
+    conn.close()
+
+
+@pytest.mark.parametrize('versao', [1, 2, 3])
+def test_banco_anterior_a_v4_continua_sendo_arquivado(tmp_path, monkeypatch, versao):
+    path = str(tmp_path / 'old.db')
+    _criar_db_v1(path)
+    conn = sqlite3.connect(path)
+    conn.execute('UPDATE schema_info SET version = ?', (versao,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(db, 'SCHEMA_VERSION', 5)
+
+    assert db._e_db_legada(path) is True
+    db.init_db(path)
+    assert os.path.exists(str(tmp_path / 'old-v2.db'))

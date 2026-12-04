@@ -17,6 +17,8 @@
   America/Sao_Paulo) nos presets de intervalo; `diario` e `cron` ficam como estao.
 - B-018: push por execucao do Monitoramento (copy "N novidade(s) em
   '<titulo>'"), respeitando `notificar`.
+- B-029: queda de preco vista pelo Monitoramento sai num push proprio
+  ("N queda(s) de preco em '<titulo>'"), com o mesmo toggle.
 - B-026: falha de execucao registrada em `ultima_falha` — SEM push (Q13).
 - B-022: execucao so roda monitoramento Ativo (estado re-checado no disparo).
 """
@@ -380,7 +382,8 @@ class MonitoramentoScheduler:
             print(f"[{tag}] execucao parcial: {len(falhas)} fonte(s) falharam")
         print(f"[{tag}] verificacao {resumo['verificacao_id']} persistida:"
               f" {len(resumo.get('novidades', []))} novidade(s),"
-              f" {len(resumo.get('reaparecidos', []))} reaparecido(s)")
+              f" {len(resumo.get('reaparecidos', []))} reaparecido(s),"
+              f" {len(resumo.get('quedas_preco', []))} queda(s) de preco")
         self._notificar_novidades(mon, resumo)
 
     # ------------------------------------------------------------------
@@ -415,6 +418,14 @@ class MonitoramentoScheduler:
                 notificador.send_new_offers_notification(
                     resumo['reaparecidos'],
                     tipo='reaparecido',
+                    titulo_monitoramento=mon['titulo'],
+                    monitoramento_id=mon['id'],
+                )
+            if resumo.get('quedas_preco'):
+                # B-029: push proprio de queda de preco (D8: separado)
+                notificador.send_new_offers_notification(
+                    resumo['quedas_preco'],
+                    tipo='queda_preco',
                     titulo_monitoramento=mon['titulo'],
                     monitoramento_id=mon['id'],
                 )
