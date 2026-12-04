@@ -98,9 +98,16 @@ def status_sessao(path: Optional[str] = None) -> Dict[str, Any]:
             dados = json.load(f)
     except (OSError, ValueError):
         return {'existe': True, 'valido': False, 'caminho': path}
+    salvo_ts = dados.get('salvo_em_ts')
+    if not isinstance(salvo_ts, (int, float)):
+        try:
+            salvo_ts = os.path.getmtime(path)
+        except OSError:
+            salvo_ts = None
     return {
         'existe': True, 'valido': True, 'caminho': path,
         'salvo_em': dados.get('salvo_em'),
+        'salvo_em_ts': salvo_ts,
         'cookies': len(carregar_cookies(path)),
     }
 
@@ -110,7 +117,10 @@ def salvar_sessao(cookies: List[Dict[str, Any]], path: Optional[str] = None) -> 
     os.makedirs(os.path.dirname(path), exist_ok=True)
     ml = [c for c in cookies if _cookie_do_ml(c)]
     with open(path, 'w', encoding='utf-8') as f:
-        json.dump({'salvo_em': datetime.now().isoformat(), 'cookies': ml},
+        # salvo_em_ts (epoch): comparavel entre o PC (que grava no login) e o
+        # container (que le), sem depender de fuso do relogio local
+        json.dump({'salvo_em': datetime.now().isoformat(), 'salvo_em_ts': time.time(),
+                   'cookies': ml},
                   f, ensure_ascii=False, indent=1)
     try:
         os.chmod(path, 0o600)

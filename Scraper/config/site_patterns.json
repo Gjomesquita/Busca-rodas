@@ -28,7 +28,9 @@
         "ano_seg": {"template": "_YearRange_{ano_min}-{ano_max}", "defaults": {"ano_min": 0, "ano_max": 0}},
         "preco_seg": {"template": "_PriceRange_{preco_min}-{preco_max}", "defaults": {"preco_min": 0, "preco_max": 0}}
       },
+      "label": "Mercado Livre",
       "session": "ml",
+      "renew_hint": "No PC, na pasta Scraper: python ml_sessao.py login",
       "embedded_json": "polycard",
       "block_hint": "sessao do ML ausente ou expirada: rode `python ml_sessao.py login` no PC",
       "block_markers": {

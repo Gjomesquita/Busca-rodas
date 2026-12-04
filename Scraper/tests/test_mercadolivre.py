@@ -12,7 +12,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from engines import adaptive_scraper as motor
-from engines.adaptive_scraper import AdaptiveScraper, FonteBloqueadaError
+from engines.adaptive_scraper import AdaptiveScraper, FonteBloqueadaError, FontePausadaError
+from fonte_estado import EstadoFontes
 from engines.pattern_manager import PatternManager
 
 ML = 'https://lista.mercadolivre.com.br/veiculos'
@@ -110,9 +111,20 @@ def fake_http(monkeypatch, tmp_path):
     monkeypatch.setattr(motor.requests, 'get', get)
     monkeypatch.setattr(motor.asyncio, 'sleep', sem_delay)
     monkeypatch.chdir(tmp_path)
-    # sem sessao salva no disco: cada teste decide os cookies via _SESSOES
-    monkeypatch.setitem(motor._SESSOES, 'ml', lambda: {})
-    return SimpleNamespace(rotas=rotas, chamadas=chamadas, cookies=cookies_vistos)
+    # Sessao e estado isolados do disco real: por padrao ha sessao salva (em
+    # t=1000) e nenhum episodio de bloqueio; alertas ficam registrados.
+    sessao = {'cookies': {'ssid': 'x'}, 'salva_ts': 1000.0}
+    monkeypatch.setitem(motor._SESSOES, 'ml', lambda: sessao['cookies'])
+    monkeypatch.setitem(motor._SESSAO_SALVA_TS, 'ml', lambda: sessao['salva_ts'])
+    relogio = {'t': 5000.0}
+    estados = EstadoFontes(str(tmp_path / 'estado.json'), relogio=lambda: relogio['t'])
+    monkeypatch.setattr(motor, 'ESTADOS_FONTES', estados)
+    alertas = []
+    monkeypatch.setattr(motor, '_alerta_padrao',
+                        lambda tipo, rotulo, motivo=None, horas=None: alertas.append((tipo, rotulo, horas)))
+    monkeypatch.setattr(motor.time, 'time', lambda: relogio['t'])
+    return SimpleNamespace(rotas=rotas, chamadas=chamadas, cookies=cookies_vistos,
+                           sessao=sessao, estados=estados, alertas=alertas, relogio=relogio)
 
 
 def _scrape(params):
@@ -221,11 +233,27 @@ def test_scraper_logado_le_json_embutido_e_envia_cookies(fake_http, monkeypatch)
     assert all(c == {'orguserid': '1', 'ssid': 'abc'} for c in fake_http.cookies)
 
 
-def test_sem_sessao_nao_envia_cookies_e_dica_de_login_no_bloqueio(fake_http):
+def test_sem_sessao_fonte_fica_pausada_sem_requisicao_e_sem_push(fake_http):
+    fake_http.sessao['cookies'] = {}
+    with pytest.raises(FontePausadaError, match='ml_sessao.py login'):
+        _scrape([_sprinter()])
+    assert fake_http.chamadas == [] and fake_http.alertas == []   # nunca configurada: sem push
+
+
+def test_desafio_com_sessao_abre_episodio_avisa_uma_vez_e_pausa(fake_http):
     fake_http.rotas['carros-caminhonetes'] = (DESAFIO, None)
     with pytest.raises(FonteBloqueadaError, match='ml_sessao.py login'):
         _scrape([_sprinter()])
-    assert fake_http.cookies == [None]
+    assert fake_http.alertas == [('expirada', 'Mercado Livre', None)]
+    assert fake_http.estados.bloqueada('mercadolivre')
+    chamadas = len(fake_http.chamadas)
+
+    # proximas execucoes: pausada, sem tocar o site e sem novo aviso
+    for _ in range(3):
+        with pytest.raises(FontePausadaError, match='sessao expirada'):
+            _scrape([_sprinter()])
+    assert len(fake_http.chamadas) == chamadas
+    assert fake_http.alertas == [('expirada', 'Mercado Livre', None)]
 
 
 def test_carregar_cookies_filtra_dominio_e_expirados(tmp_path):

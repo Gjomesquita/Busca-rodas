@@ -104,7 +104,35 @@ class NotificationService:
                 summary["removed"] += 1
         
         return summary
-    
+
+    def send_fonte_alert(self, tipo: str, rotulo: str, motivo: Optional[str] = None,
+                         horas: Optional[float] = None) -> Dict[str, int]:
+        """Push de sessao expirada de uma Fonte (ex.: Mercado Livre).
+
+        tipo='expirada': aviso unico do episodio; tipo='lembrete': reforco
+        depois de `horas` sem renovar. Mesma `tag` nos dois — o lembrete
+        substitui o aviso (renotify) em vez de empilhar — e distinta da tag
+        de ofertas, para nunca ser coberta por uma notificacao de novidades.
+        O service worker mantem o aviso na tela ate o usuario dispensar.
+        """
+        if tipo == 'lembrete':
+            quando = f" há {int(horas)} h" if horas and horas >= 1 else ""
+            title = f"⚠️ {rotulo} ainda pausado — sessão expirada{quando}"
+        else:
+            title = f"⚠️ Sessão do {rotulo} expirou"
+        body = (f"As buscas no {rotulo} estão pausadas até você renovar a sessão. "
+                "No PC, rode: python ml_sessao.py login")
+        data = {
+            "type": "fonte_sessao",
+            "tag": f"sessao-{rotulo.lower().replace(' ', '-')}",
+            "renotify": tipo == 'lembrete',
+            "action_title": "Ver aviso",
+            "url": "/",
+        }
+        if motivo:
+            data["motivo"] = motivo[:200]
+        return self.send_notification(title, body, data)
+
     def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None,
                                      tipo: str = 'novidade',
                                      titulo_monitoramento: Optional[str] = None,

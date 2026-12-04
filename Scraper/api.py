@@ -13,6 +13,8 @@ from offer_store import OfferStore, REFERENCIA_NAO_INFORMADA
 from engines.adaptive_scraper import AdaptiveScraper
 from engines.pattern_manager import PatternManager
 from scheduler import get_monitoramento_scheduler, FONTES
+from fonte_estado import situacao_fonte
+from ml_sessao import status_sessao
 
 app = FastAPI(title="Vehicle Scraper API")
 
@@ -590,6 +592,25 @@ async def get_cron_status():
 		"last_scrape": last_scrape_time.isoformat() if last_scrape_time else None
 	}
 
+
+# Status da sessao de cada Fonte que exige login (padrao `session`), por chave
+_STATUS_SESSAO = {"ml": status_sessao}
+
+
+@app.get("/fontes/estado")
+async def get_fontes_estado():
+	"""Fontes com sessao logada: ativa, ausente, expirada (pausada) ou renovada.
+
+	O front consulta isto para o banner "sessao expirada" e o titulo da aba.
+	"""
+	patterns = PatternManager()
+	fontes = []
+	for nome in patterns.get_all_sites():
+		pattern = patterns.get_site_pattern(nome)
+		status = _STATUS_SESSAO.get(pattern.get("session") or "")
+		if status is not None:
+			fontes.append(situacao_fonte(nome, pattern, status()))
+	return {"fontes": fontes}
 
 
 # Statistics endpoints

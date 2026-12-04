@@ -538,3 +538,26 @@
   opacity: 0.5;
   cursor: default;
 }
+
+/* Aviso de sessao expirada das fontes (AvisoFontes) */
+.avisos-fontes { display: flex; flex-direction: column; gap: 8px; margin: 12px 20px 0; }
+.aviso-fonte {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid;
+}
+.aviso-fonte-texto { display: flex; flex-direction: column; gap: 2px; }
+.aviso-fonte-erro { background: #fdecea; color: #a12622; border-color: #f2b8b5; }
+.aviso-fonte-info { background: #e8f5e9; color: #1b5e20; border-color: #a5d6a7; }
+.aviso-fonte-comando { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.aviso-fonte-comando code {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}

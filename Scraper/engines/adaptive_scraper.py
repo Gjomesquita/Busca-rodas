@@ -4,15 +4,19 @@ import os
 import re
 import asyncio
 import random
+import time
 from .pattern_manager import PatternManager
 from typing import Dict, List, Any
 from .info_extract_helper import InfoExtractHelper
 from .ml_polycard import extrair_polycards
 from localizacao import enriquecer_localizacao
-from ml_sessao import carregar_cookies as _cookies_ml
+from ml_sessao import carregar_cookies as _cookies_ml, status_sessao as _status_ml
+from fonte_estado import ESTADOS_FONTES
 
 # `session` do padrao do site -> cookies da sessao logada guardada em disco
 _SESSOES = {'ml': _cookies_ml}
+# ...e quando essa sessao foi salva (epoch): detecta renovacao apos um bloqueio
+_SESSAO_SALVA_TS = {'ml': lambda: _status_ml().get('salvo_em_ts')}
 
 
 class FonteBloqueadaError(RuntimeError):
@@ -24,17 +28,67 @@ class FonteBloqueadaError(RuntimeError):
     """
 
 
+class FontePausadaError(FonteBloqueadaError):
+    """Fonte com sessao ausente/expirada: nem tenta (nao bate no desafio).
+
+    Sai sem nenhuma requisicao. Volta sozinha quando uma sessao nova e salva.
+    """
+
+
+def _alerta_padrao(tipo: str, rotulo: str, motivo: str = None, horas: float = None) -> None:
+    """Push do sistema (persistente) avisando que a sessao da fonte expirou."""
+    try:
+        from notification_service import NotificationService
+        NotificationService().send_fonte_alert(tipo, rotulo, motivo, horas)
+    except Exception as erro:  # aviso nunca derruba a coleta
+        print(f"Falha ao enviar alerta de sessao ({tipo}): {erro}")
+
+
 class AdaptiveScraper:
-    def __init__(self):
+    def __init__(self, estados=None, alerta=None):
         self.pattern_manager = PatternManager()
         self.infoExtractHelper = InfoExtractHelper()
-       
+        # injetaveis para teste; padrao = estado persistido + push do sistema
+        self.estados = estados or ESTADOS_FONTES
+        self.alerta = alerta or _alerta_padrao
+
+    def _checar_sessao(self, site_name: str, pattern: Dict[str, Any]) -> None:
+        """Fonte com sessao: pausa enquanto ausente/expirada; retoma na renovacao.
+
+        Ausente: levanta sem push (nunca configurada). Expirada: nao faz
+        requisicao e, uma vez por intervalo, reenvia o lembrete.
+        """
+        dica = f" — {pattern['block_hint']}" if pattern.get("block_hint") else ""
+        if not self._cookies_da_sessao(pattern):
+            raise FontePausadaError(f"{site_name} pausada: nenhuma sessao salva{dica}")
+
+        salva_ts = _SESSAO_SALVA_TS.get(pattern.get("session") or "", lambda: None)()
+        if self.estados.renovada(site_name, salva_ts):
+            print(f"{site_name}: sessao renovada — retomando as buscas")
+            self.estados.limpar(site_name)
+
+        if self.estados.bloqueada(site_name):
+            episodio = self.estados.obter(site_name)
+            if self.estados.deve_lembrar(site_name):
+                horas = (time.time() - episodio.get('desde_ts', time.time())) / 3600
+                self.alerta('lembrete', pattern.get('label') or site_name,
+                            episodio.get('motivo'), horas)
+            raise FontePausadaError(f"{site_name} pausada: sessao expirada{dica}")
+
+    def _abrir_episodio(self, site_name: str, pattern: Dict[str, Any], erro: Exception) -> None:
+        """Fonte com sessao bloqueada: pausa as proximas tentativas e avisa UMA vez."""
+        if self.estados.registrar_bloqueio(site_name, str(erro)):
+            self.alerta('expirada', pattern.get('label') or site_name, str(erro), None)
+
     async def scrape_site(self, site_name: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         print(f"--------------------    {site_name.upper()}    --------------------")
         pattern = self.pattern_manager.get_site_pattern(site_name) # padrao pode ser uma classe
         if not pattern:
             return []
-        
+
+        if pattern.get("session"):
+            self._checar_sessao(site_name, pattern)
+
         all_offers = []
 
         for param in params:
@@ -86,7 +140,9 @@ class AdaptiveScraper:
                 print(f"Erro HTTP {response.status_code} para {site_name}")
                 return []
 
-        except FonteBloqueadaError:
+        except FonteBloqueadaError as erro:
+            if pattern.get("session"):
+                self._abrir_episodio(site_name, pattern, erro)
             raise
         except Exception as e:
             print(f"Erro ao acessar {site_name}: {str(e)}")

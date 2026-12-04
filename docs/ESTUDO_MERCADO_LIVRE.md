@@ -154,6 +154,25 @@ levar a bloqueio da **conta** — por isso a frequência da fonte deve ser baixa
 ou `6h`; cada execução faz 1 requisição por categoria e por modelo). A sessão expira e precisa de
 novo login manual de tempos em tempos.
 
+### Aviso de sessão expirada e pausa das tentativas
+
+A validade real da sessão é decidida pelo servidor do ML: os cookies de login (`ssid`, `dsid`,
+`orguserid`…) carregam datas de ~400 dias, então **não dá para avisar antes** pelas datas. A
+detecção é reativa — quando o ML devolve o desafio:
+
+1. **Episódio de bloqueio** (`fonte_estado.py`, `data/estado_fontes.json`): abre uma vez e **pausa**
+   as tentativas daquela fonte (nenhuma requisição ao ML enquanto durar).
+2. **Push do sistema**, persistente (`requireInteraction`, tag própria `sessao-mercado-livre`):
+   um aviso na abertura do episódio e **um lembrete** a cada 6 h sem renovar
+   (`FONTE_LEMBRETE_HORAS`). O lembrete aproveita as execuções agendadas, que seguem disparando.
+3. **Aviso dentro do app**: faixa fixa no topo (sem botão de fechar) com o comando de renovação e
+   `(!)` no título da aba, via `GET /fontes/estado` (atualiza a cada 30 s e ao voltar para a aba).
+4. **Retomada automática**: ao salvar uma sessão nova (`ml_sessao.py login`) a coleta seguinte
+   fecha o episódio e valida. Se o ML ainda barrar, abre outro episódio e o aviso sai de novo.
+   Sem nenhuma sessão salva a fonte fica pausada em silêncio (sem push), só com a faixa.
+
+Estados: `ativa`, `ausente` (nunca configurada), `expirada`, `renovada` (aguarda validar).
+
 Recomendação: aplicar **A** agora, testar a **API oficial** com um app registrado e, se não houver
 busca disponível, **desativar o ML com aviso** em vez de manter uma fonte que sempre devolve zero.
 Não recomendo tentar contornar o reCAPTCHA.
