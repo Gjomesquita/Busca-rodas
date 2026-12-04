@@ -1,4 +1,5 @@
-version: '3.8'
+# Projeto fixo: a stack roda sempre com este nome, qualquer que seja a pasta do clone.
+name: busca-rodas
 
 services:
   scraper:
