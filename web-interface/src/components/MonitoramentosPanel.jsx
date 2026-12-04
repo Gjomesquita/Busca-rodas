@@ -3,6 +3,7 @@ import MonitoramentoForm from './MonitoramentoForm';
 import OffersTable from './OffersTable';
 import useAgenda from '../hooks/useAgenda';
 import { rotuloFrequencia } from '../utils/agenda';
+import { falhaAtiva } from '../utils/monitoramentos';
 import {
   listarMonitoramentos,
   obterMonitoramento,
@@ -38,6 +39,8 @@ function CardMonitoramento({ mon, onAbrir, onEditar, onEstado, onDeletar }) {
   const agenda = useAgenda();
   const ativo = mon.estado === 'ativo';
   const arquivado = mon.estado === 'arquivado';
+  // B-026: a falha fica no banco depois da recuperação; o card só mostra a que ainda vale
+  const falha = falhaAtiva(mon);
   return (
     <div className={`monitoramento-card estado-${mon.estado}`}>
       <div className="monitoramento-card-topo">
@@ -58,9 +61,9 @@ function CardMonitoramento({ mon, onAbrir, onEditar, onEstado, onDeletar }) {
         <span>Última: {formatarData(mon.ultima_execucao)}</span>
       </div>
 
-      {mon.ultima_falha && (
+      {falha && (
         <div className="monitoramento-falha" title="B-026: falha registrada na última execução">
-          ⚠️ Última execução falhou: {mon.ultima_falha}
+          ⚠️ Última execução falhou: {falha}
         </div>
       )}
 

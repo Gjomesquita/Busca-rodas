@@ -10,7 +10,8 @@
     "start": "vite --host",
     "test:proximidade": "node --test src/utils/proximidade.test.mjs",
     "test:fontes": "node --test src/utils/fontes.test.mjs",
-    "test:agenda": "node --test src/utils/agenda.test.mjs"
+    "test:agenda": "node --test src/utils/agenda.test.mjs",
+    "test:monitoramentos": "node --test src/utils/monitoramentos.test.mjs"
   },
   "dependencies": {
     "@mantine/core": "^8.3.18",
