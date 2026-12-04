@@ -290,6 +290,50 @@ def test_escopo_duplo_marcacoes_independentes(store, m1):
     assert store.contar_excluidos() == 0
 
 
+def test_flags_do_item_seguem_marcacao_escopada(store, m1):
+    """Regressao: o item devolvido traz o favorito/excluido DO ESCOPO.
+
+    Antes, o filtro usava a marcacao escopada mas o item vinha com a coluna
+    global — a estrela aparecia apagada na lista do proprio monitoramento.
+    """
+    m2 = store.criar_monitoramento('SUV novo', '1h')
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')],
+                                monitoramento_id=m1)
+    store.registrar_verificacao([_oferta('a', 'https://x.com/a')],
+                                monitoramento_id=m2)
+    anuncio = store.listar_anuncios(monitoramento_id=m1)['items'][0]['id']
+
+    store.alternar_favorito(anuncio, True, monitoramento_id=m1)
+    store.alternar_exclusao(anuncio, True, monitoramento_id=m2)
+
+    item_m1 = store.listar_anuncios(monitoramento_id=m1, favorito=True)['items'][0]
+    assert item_m1['favorito'] is True
+    assert item_m1['excluido'] is False
+
+    item_m2 = store.listar_anuncios(monitoramento_id=m2, excluido=True)['items'][0]
+    assert item_m2['favorito'] is False
+    assert item_m2['excluido'] is True
+    assert item_m2['excluido_em'] is not None
+
+    # listagem global segue nas colunas globais (intocadas)
+    item_global = store.listar_anuncios()['items'][0]
+    assert item_global['favorito'] is False
+    assert item_global['excluido'] is False
+
+
+def test_ordenacao_por_favorito_usa_marcacao_escopada(store, m1):
+    store.registrar_verificacao(
+        [_oferta('a', 'https://x.com/a'), _oferta('b', 'https://x.com/b')],
+        monitoramento_id=m1)
+    por_titulo = {i['titulo']: i['id']
+                  for i in store.listar_anuncios(monitoramento_id=m1)['items']}
+    store.alternar_favorito(por_titulo['a'], True, monitoramento_id=m1)
+
+    itens = store.listar_anuncios(monitoramento_id=m1, sort='favorito',
+                                  direction='desc')['items']
+    assert [i['titulo'] for i in itens] == ['a', 'b']
+
+
 def test_marcacao_escopada_valida_referencias(store, m1):
     store.registrar_verificacao([_oferta('a', 'https://x.com/a')],
                                 monitoramento_id=m1)

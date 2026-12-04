@@ -143,25 +143,36 @@ class InfoExtractHelper:
         
         return None
 
-    def _extract_price_with_fallback(self, container, pattern: Dict[str, Any]) -> float:
+    def _extract_price_with_fallback(self, container, pattern: Dict[str, Any]) -> Optional[float]:
+        """Preco numerico do card; None quando ausente ou sem digitos.
+
+        Card sem preco (ou "Consulte") e valido: a oferta segue sem preco
+        em vez de derrubar a extracao do card.
+        """
         price_text = self._extract_with_fallback(container, pattern, 'price')
-        
-        # Limpa e extrai valor numérico
-        if price_text != "N/A":
-            price_string = re.sub(r'[^\d,.]', '', price_text).replace('.', '').split(',')[0]
-            if price_string:
-                try:
-                    return float(price_string)
-                except ValueError:
-                    return 0.0
-        for strategy in strategies:
-            try:
-                if "selector" in strategy:
-                    element = container.select_one(strategy["selector"])
-                    if element:
-                        text = element.get_text(strip=True)
-                        if text:
-                            return text
-            except:
+        if not price_text:
+            return None
+
+        # "R$ 129.900,50" -> "129900"
+        price_string = re.sub(r'[^\d,.]', '', price_text).replace('.', '').split(',')[0]
+        if not price_string:
+            return None
+        try:
+            return float(price_string)
+        except ValueError:
+            return None
+
+    def _apply_fallback_strategies(self, container, strategies) -> Optional[str]:
+        """Primeiro texto nao vazio entre as estrategias `{"selector": ...}`."""
+        for strategy in strategies or []:
+            if not isinstance(strategy, dict) or not strategy.get("selector"):
                 continue
-        return "N/A"
+            try:
+                element = container.select_one(strategy["selector"])
+            except Exception:
+                continue
+            if element:
+                text = element.get_text(strip=True)
+                if text:
+                    return text
+        return None

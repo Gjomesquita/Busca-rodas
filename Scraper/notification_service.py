@@ -105,6 +105,17 @@ class NotificationService:
         
         return summary
     
+    @staticmethod
+    def _formatar_preco(preco: Any) -> str:
+        """'R$ 129.900,00'; oferta sem preco (None/0/invalido) nao derruba o push."""
+        try:
+            valor = float(preco)
+        except (TypeError, ValueError):
+            return "Preço não informado"
+        if valor <= 0:
+            return "Preço não informado"
+        return f"R$ {valor:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
+
     def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None,
                                      tipo: str = 'novidade',
                                      titulo_monitoramento: Optional[str] = None,
@@ -135,9 +146,8 @@ class NotificationService:
         sample_offers = new_offers[:3]  # Show first 3 offers
         body_lines = []
         for offer in sample_offers:
-            price = offer.get('preco', 0)
-            price_str = f"R$ {price:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.') if price > 0 else "Preço não informado"
-            body_lines.append(f"• {offer.get('titulo', 'N/A')} - {price_str}")
+            price_str = self._formatar_preco(offer.get('preco'))
+            body_lines.append(f"• {offer.get('titulo') or 'N/A'} - {price_str}")
         
         body = "\n".join(body_lines)
         if count > 3:
