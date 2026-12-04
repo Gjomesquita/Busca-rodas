@@ -1,6 +1,6 @@
 # Desenho — Deduplicação de Oferta (schema v5): presença por Monitoramento + estados de oferta
 
-**Status**: Implementado (lotes 0–7, 2026-11-30) e validado localmente; falta acompanhar uma semana em produção (`docs/PLANNING.md` §8). Decisões D1–D8 do usuário, 2026-11-30. Substitui a proposta
+**Status**: Implementado (lotes 0–7, 2026-11-30; revisão e ajustes em 2026-12-03, §15) e validado localmente; falta acompanhar uma semana em produção (`docs/PLANNING.md` §8). Decisões D1–D8 do usuário, 2026-11-30. Substitui a proposta
 anterior ("v4 com `observado_ate`"), escrita antes dos Monitoramentos múltiplos.
 **Base**: `docs/DESENHO_ABA_OFERTAS.md` (B-001..B-011), `docs/DESENHO_EXCLUSAO_OFERTAS.md`
 (B-012..B-015), `docs/DESENHO_MONITORAMENTOS.md` (B-016..B-027), `docs/CONTEXT.md`.
@@ -192,13 +192,18 @@ descartada; colunas `cidade` e `bairro`; escopo OLX + Mercado Livre.
 Para cada oferta da verificação **V** do Monitoramento **M** no instante **T**, dentro
 da mesma transação da verificação:
 
-1. Link normalizado; link vazio → ignora (como hoje).
+1. Link normalizado; link vazio → ignora (como hoje). Antes do laço, `registrar_verificacao`
+   deduplica as ofertas por link normalizado (a última ocorrência vence): o mesmo anúncio
+   duas vezes na verificação é uma observação só. Sem isso, a entrada virava novidade **e**
+   queda de preço, e deixava um estado de duração zero.
 2. `estado = chave_estado(oferta)`.
 3. **Anúncio**: upsert por link, B-014 e B-021 (auto-reaparição global e escopada)
-   **exatamente como hoje** (`offer_store.py:166-235`).
+   **exatamente como hoje** (`_upsert_anuncio`). No código, `_gravar_oferta` só orquestra
+   `_upsert_anuncio`, `_registrar_presenca` e `estado_oferta.aplicar_observacao`.
 4. **Presença (M, A)**:
    - Não existe → `INSERT` presença (`primeira_vez = ultima_vez = T`,
-     `ultimo_preco = estado.preco`). Grava a **linha de entrada** em `oferta` com
+     `ultimo_preco = estado.preco`). Grava a **linha de entrada** em `oferta` (com UF, cidade
+     e bairro mesclados ao estado corrente, §5.1) com
      `descobridora = 0 if primeira_execucao else 1` (mesma regra de hoje). Se
      `descobridora`, devolve como **novidade**.
    - Existe → calcula a **queda** (B-029, §7) comparando `estado.preco` com
@@ -280,7 +285,7 @@ entre o banner e a tabela.
    diante **migram no lugar**, sem arquivar.
 2. **Versões fixas**: `_migrar_v2`, `_migrar_v3` e `_migrar_v4` carimbam **a própria
    versão** (`SET version = 2 WHERE version < 2`, e assim por diante), nunca
-   `SCHEMA_VERSION`. `_migrar_v5` carimba 5 **só depois** do backfill, na mesma
+   `SCHEMA_VERSION`. `migrar_v5` carimba 5 **só depois** do backfill, na mesma
    transação.
 3. **Backup não destrutivo**: antes de migrar um banco v4 que já tem verificações,
    `VACUUM INTO '<raiz>-pre-v5.db'` (nunca sobrescreve; se o backup já existe, ele é
@@ -288,7 +293,7 @@ entre o banner e a tabela.
    boot). O original continua no lugar. Banco v4 sem verificações não gera backup.
 4. **`_SCHEMA`** passa a incluir as tabelas e índices do §4. Banco novo nasce v5 direto;
    banco v4 recebe as tabelas via `CREATE ... IF NOT EXISTS` do `executescript`.
-5. **`_migrar_v5`** roda em todo boot, depois das migrações anteriores, numa transação
+5. **`migrar_v5`** roda em todo boot, depois das migrações anteriores, numa transação
    `BEGIN IMMEDIATE` própria (falha = `rollback`: versão e tabelas novas ficam como
    estavam e o boot seguinte tenta de novo). Quando `versão < 5`:
    - presença = upsert de `SELECT v.monitoramento_id, o.anuncio_id, MIN(o.capturada_em),
@@ -390,12 +395,13 @@ Cada lote termina com `pytest` inteiro verde (suíte atual + testes novos do lot
 |---|---|---|---|
 | 0 | `fix(coleta): localizacao estruturada (cidade, bairro, UF) e sem data da OLX` | §5.2 — **implementado** | `Scraper/tests/test_localizacao.py` (75 casos: data relativa, UF/estado, payload da OLX, extração OLX/ML, gravação, filtro `uf`, colunas em banco v4) |
 | 1 | `refactor(db): migracoes com versao fixa e legado so abaixo da v4` | §10.1–2 — **implementado** | `Scraper/tests/test_db.py`: banco v4 com dados não é arquivado diante do código v5; migrações antigas carimbam 2/3/4; versão maior nunca é rebaixada; bancos v1–v3 seguem arquivados |
-| 2 | `feat(db): schema v5 com presenca por monitoramento e estados de oferta` | §4 e §10 — **implementado** (absorveu o lote 3, que o backfill usa) | `Scraper/tests/test_migracao_v5.py` (12): migração v4→v5 sem arquivar e com backup; presença (pares, datas, último preço não nulo); um estado corrente por anúncio com `vigente_desde` da sequência final; idempotência; falha atômica com nova tentativa; banco novo e v4 vazio sem backup; pré-v4 arquiva e nasce v5; índice único parcial; reconciliação de ofertas novas e de UF ausente |
-| 3 | `feat(ofertas): normalizacao da chave de estado` | §5.1 — **implementado junto com o lote 2** (`Scraper/estado_oferta.py`) | `Scraper/tests/test_estado_oferta.py` (30): ordem de chaves, `None` vs vazio, preço float/string/arredondamento, espaços e UF, data relativa, JSON inválido, cidade/bairro fora da chave, UF ausente não é mudança |
-| 4 | `feat(ofertas): escrita deduplicada com presenca e estado` | §6, §8 e §9 — **implementado** (`registrar_verificacao` abre com `BEGIN IMMEDIATE`; entrada em `oferta` só na 1ª vez do anúncio no Monitoramento; projeção, `n_ofertas` e preço atual pela presença e pelo estado corrente). Ensaio com os dados reais: 10 verificações × 593 anúncios → 0 linhas novas em `oferta` (antes 5.930), ~71 ms por verificação, listagem escopada ~10 ms, painel ~4 ms | `Scraper/tests/test_dedup_gravacao.py` (11): verificações iguais → 1 estado e 1 entrada; mudança de preço fecha e abre estado; mesmo anúncio em dois Monitoramentos (Q8a); link repetido na mesma verificação; UF ausente e data colada não abrem estado; escrita deduplicada não dispara reconciliação; preço atual do estado corrente; novidade com preço da descoberta; painel pela presença; **dois processos** gravando o mesmo link → 1 estado corrente e cadeia coerente. Suíte antiga sem nenhum assert alterado |
+| 2 | `feat(db): schema v5 com presenca por monitoramento e estados de oferta` | §4 e §10 — **implementado** (absorveu o lote 3, que o backfill usa) | `Scraper/tests/test_migracao_v5.py` (13): migração v4→v5 sem arquivar e com backup; presença (pares, datas, último preço não nulo); um estado corrente por anúncio com `vigente_desde` da sequência final; idempotência; falha atômica com nova tentativa; falha a cada boot não acumula backups; banco novo e v4 vazio sem backup; pré-v4 arquiva e nasce v5; índice único parcial; reconciliação de ofertas novas e de UF ausente |
+| 3 | `feat(ofertas): normalizacao da chave de estado` | §5.1 — **implementado junto com o lote 2** (`Scraper/estado_oferta.py`) | `Scraper/tests/test_estado_oferta.py` (32): ordem de chaves, `None` vs vazio, preço float/string/arredondamento, espaços e UF, data relativa, JSON inválido, cidade/bairro fora da chave, UF ausente não é mudança (e só herda a UF na mesma localização) |
+| 4 | `feat(ofertas): escrita deduplicada com presenca e estado` | §6, §8 e §9 — **implementado** (`registrar_verificacao` abre com `BEGIN IMMEDIATE`; entrada em `oferta` só na 1ª vez do anúncio no Monitoramento; projeção, `n_ofertas` e preço atual pela presença e pelo estado corrente). Ensaio com os dados reais: 10 verificações × 593 anúncios → 0 linhas novas em `oferta` (antes 5.930), ~71 ms por verificação, listagem escopada ~10 ms, painel ~4 ms | `Scraper/tests/test_dedup_gravacao.py` (15): verificações iguais → 1 estado e 1 entrada; mudança de preço fecha e abre estado; mesmo anúncio em dois Monitoramentos (Q8a); link repetido na mesma verificação, inclusive na de entrada (não vira queda) e com parâmetro de tracking; mudança de cidade sem UF não herda a UF antiga; entrada em outro Monitoramento herda a UF do estado; UF ausente e data colada não abrem estado; escrita deduplicada não dispara reconciliação; preço atual do estado corrente; novidade com preço da descoberta; painel pela presença; **dois processos** gravando o mesmo link → 1 estado corrente e cadeia coerente. Suíte antiga sem nenhum assert alterado |
 | 5 | `test(ofertas): cascata de exclusao com presenca e estados preservados` | §11 — **implementado** (o comportamento já vinha do schema v5: presença com `ON DELETE CASCADE` e estado sem FK para verificação; o lote fixa as garantias em testes e documenta a deleção) | `Scraper/tests/test_dedup_cascata.py` (6): lista, painel, novidades e presença de M2 idênticas após deletar M1; presença e entradas do dono removidas sem deixar órfãs; estados mantidos, inclusive do anúncio que só M1 via (D5); preço atual e histórico do anúncio compartilhado intactos; M2 continua gravando e o boot seguinte não reconcilia nada. Validados por mutação: apagar estados, desligar a cascata ou apagar a presença de outro Monitoramento fazem os testes falharem |
 | 6 | `feat(notificacoes): push de queda de preco por monitoramento` | §7 — **implementado** (`quedas_preco` no resumo de `registrar_verificacao`, base `anuncio_monitoramento.ultimo_preco`; `tipo='queda_preco'` em `send_new_offers_notification`, push próprio no scheduler). Ensaio com os dados reais: 3 quedas simuladas detectadas na verificação certa e nenhuma na volta ao preço anterior | `Scraper/tests/test_queda_preco.py` (11): queda no Monitoramento que viu; M2 recebe a sua na própria execução, uma vez só; alta não notifica e vira a nova base; entrada e 1ª execução não são queda; reaparecido tem precedência; preço ausente não notifica nem zera a base; arredondamento de centavos não é queda; link repetido gera uma queda; push separado do de novidades; toggle `notificar`; copy, corpo e deep-link do push |
 | 7 | `docs: glossario e planning da deduplicacao de oferta` + QA | §16 no `CONTEXT.md` (Oferta redefinida; Estado da Oferta, Presença e Queda de preço novos; Novidade e Verificação ajustadas) e `PLANNING.md` §8 (o que observar depois do deploy) — **implementado** | QA ao vivo: API real (`uvicorn`, porta separada, `SQLITE_PATH` numa cópia v4 com os dados reais migrada para v5, Monitoramento pausado, nenhum push real): painel com 593 pela presença; lista com 439 (presentes menos excluídos, B-013) e preço do estado corrente; filtros de preço/UF/região; execução simulada com 2 quedas → um push de queda separado com copy e deep-link certos, nenhum push de novidade, nenhuma linha nova em `oferta`; a API (outro processo) mostra o preço novo; excluídos que voltaram reaparecem (B-014). **Pendente**: uma semana em produção observando estados/dia e quedas/dia |
+| Rev. | `fix(ofertas): UF nao e herdada quando a localizacao muda`; `fix: preco ausente nao derruba o push de novidades; escapa caminho no VACUUM INTO`; `fix(ofertas): link repetido na verificacao nao vira queda; separa _gravar_oferta`; `refactor(db): migracao v5 em modulo proprio; backup reaproveitado; payload enxuto` | Revisão do PR (2026-12-03): `_gravar_oferta` dividido em `_upsert_anuncio`, `_registrar_presenca` e estado; migração v5 em `migracao_v5.py` e helpers em `sqlite_util.py`; backup `-pre-v5` reaproveitado; linha de entrada com estado mesclado; `data.offers` do push enxuto; `idx_oferta_capturada` mantido (§9) | `Scraper/tests/test_regressao_revisao.py` (5): novidade sem preço não derruba o push; `VACUUM INTO` com aspas no caminho; backup reaproveitado; payload do push (novidades e quedas). Os demais casos novos estão nos arquivos dos lotes 2, 3 e 4. Mutação: sem as correções, os testes de entrada, UF e payload falham |
 
 Os lotes 0 e 3 são independentes e podem ir antes. Os lotes 1 → 2 → 4 → 5 → 6 são
 sequenciais.
@@ -437,11 +443,10 @@ sequenciais.
 5. **Mais `UPDATE`s por verificação** (presença, estado e anúncio, contra 1 `INSERT` + 1
    `UPDATE` hoje): o arquivo não cresce, mas o WAL sim. É desprezível no volume atual
    (~145 anúncios por verificação).
-6. **Fora do escopo, encontrado na revisão**: o push quebra quando alguma novidade vem
-   sem preço. `price > 0` com `None` lança `TypeError` em
-   `notification_service.py:138-139`, e o push inteiro da execução é perdido (o erro é
-   capturado em `scheduler.py:287`). Merece uma correção própria. Não afeta o B-029,
-   que só usa preços não nulos.
+6. **Corrigido na revisão (2026-12-03)**: o push de novidades quebrava quando alguma
+   novidade vinha sem preço (`price > 0` com `None` lançava `TypeError`, e o push inteiro da
+   execução era perdido, erro capturado em `scheduler.py`). Agora mostra "Preço não
+   informado" (`_formatar_preco_oferta`). Não afetava o B-029, que só usa preços não nulos.
 
 ## 18. Critérios de sucesso
 
@@ -453,4 +458,5 @@ sequenciais.
 - [x] Queda de preço gera push separado no Monitoramento certo, respeitando o toggle
 - [x] Deletar um Monitoramento não altera a lista nem os preços de outro
 - [x] QA com banco separado (2026-11-30)
+- [x] Revisão do PR (2026-12-03): link repetido na verificação, UF ao mudar de cidade, push com preço ausente e backup em loop de falha cobertos por teste; migração conferida também com um banco v4 anterior à localização estruturada (sem `cidade`/`bairro` em `oferta`)
 - [ ] Uma semana em produção observando estados/dia e quedas/dia (`PLANNING.md` §8)
