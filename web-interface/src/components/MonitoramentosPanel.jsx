@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import MonitoramentoForm from './MonitoramentoForm';
 import OffersTable from './OffersTable';
+import useAgenda from '../hooks/useAgenda';
+import { rotuloFrequencia } from '../utils/agenda';
+import { falhaAtiva } from '../utils/monitoramentos';
 import {
   listarMonitoramentos,
   obterMonitoramento,
@@ -20,16 +23,24 @@ const formatarData = (iso) => {
     d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 };
 
-const rotuloFrequencia = (mon) => {
+// Presets de intervalo ganham a janela vigente (GET /agenda); diário mostra a hora escolhida.
+const rotuloDaFrequencia = (mon, agenda) => {
   const f = FREQUENCIAS.find(x => x.value === mon.frequencia);
-  const base = f ? f.label.replace(' (hora escolhida)', '') : mon.frequencia;
-  return mon.frequencia === 'diario' && mon.hora_diario ? `${base} às ${mon.hora_diario}` : base;
+  if (!f) return mon.frequencia;
+  if (mon.frequencia === 'diario') {
+    const base = f.label.replace(' (hora escolhida)', '');
+    return mon.hora_diario ? `${base} às ${mon.hora_diario}` : base;
+  }
+  return rotuloFrequencia(f, agenda);
 };
 
 /** B-024: card do painel — título, estado, frequência, próxima execução, badge 🆕, contagem. */
 function CardMonitoramento({ mon, onAbrir, onEditar, onEstado, onDeletar }) {
+  const agenda = useAgenda();
   const ativo = mon.estado === 'ativo';
   const arquivado = mon.estado === 'arquivado';
+  // B-026: a falha fica no banco depois da recuperação; o card só mostra a que ainda vale
+  const falha = falhaAtiva(mon);
   return (
     <div className={`monitoramento-card estado-${mon.estado}`}>
       <div className="monitoramento-card-topo">
@@ -43,16 +54,16 @@ function CardMonitoramento({ mon, onAbrir, onEditar, onEstado, onDeletar }) {
       </div>
 
       <div className="monitoramento-meta">
-        <span>⏱ {rotuloFrequencia(mon)}</span>
+        <span>⏱ {rotuloDaFrequencia(mon, agenda)}</span>
         <span>{mon.notificar ? '🔔 Notifica' : '🔕 Sem notificação'}</span>
         <span>📋 {mon.n_ofertas} oferta(s)</span>
         {ativo && <span>Próxima: {formatarData(mon.proxima_execucao)}</span>}
         <span>Última: {formatarData(mon.ultima_execucao)}</span>
       </div>
 
-      {mon.ultima_falha && (
+      {falha && (
         <div className="monitoramento-falha" title="B-026: falha registrada na última execução">
-          ⚠️ Última execução falhou: {mon.ultima_falha}
+          ⚠️ Última execução falhou: {falha}
         </div>
       )}
 

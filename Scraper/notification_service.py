@@ -116,6 +116,35 @@ class NotificationService:
             return "Preço não informado"
         return f"R$ {valor:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
 
+
+    def send_fonte_alert(self, tipo: str, rotulo: str, motivo: Optional[str] = None,
+                         horas: Optional[float] = None) -> Dict[str, int]:
+        """Push de sessao expirada de uma Fonte (ex.: Mercado Livre).
+
+        tipo='expirada': aviso unico do episodio; tipo='lembrete': reforco
+        depois de `horas` sem renovar. Mesma `tag` nos dois — o lembrete
+        substitui o aviso (renotify) em vez de empilhar — e distinta da tag
+        de ofertas, para nunca ser coberta por uma notificacao de novidades.
+        O service worker mantem o aviso na tela ate o usuario dispensar.
+        """
+        if tipo == 'lembrete':
+            quando = f" há {int(horas)} h" if horas and horas >= 1 else ""
+            title = f"⚠️ {rotulo} ainda pausado — sessão expirada{quando}"
+        else:
+            title = f"⚠️ Sessão do {rotulo} expirou"
+        body = (f"As buscas no {rotulo} estão pausadas até você renovar a sessão. "
+                "No PC, rode: python ml_sessao.py login")
+        data = {
+            "type": "fonte_sessao",
+            "tag": f"sessao-{rotulo.lower().replace(' ', '-')}",
+            "renotify": tipo == 'lembrete',
+            "action_title": "Ver aviso",
+            "url": "/",
+        }
+        if motivo:
+            data["motivo"] = motivo[:200]
+        return self.send_notification(title, body, data)
+
     def send_new_offers_notification(self, new_offers: List[Dict[str, Any]], verificacao_id: Optional[int] = None,
                                      tipo: str = 'novidade',
                                      titulo_monitoramento: Optional[str] = None,
@@ -129,9 +158,14 @@ class NotificationService:
         Excluidos da aba Ofertas, onde o anuncio que voltou esta visivel
         (o deep-link por verificacao listaria so descobridora=1, que o
         reaparecido nao e).
+
+        tipo='queda_preco' (B-029): ver _enviar_quedas_preco.
         """
         if not new_offers:
             return
+
+        if tipo == 'queda_preco':
+            return self._enviar_quedas_preco(new_offers, titulo_monitoramento, monitoramento_id)
 
         count = len(new_offers)
         if tipo == 'reaparecido':
@@ -156,7 +190,7 @@ class NotificationService:
         data = {
             "type": "new_offers" if tipo != "reaparecido" else "reappeared",
             "count": count,
-            "offers": new_offers[:5]  # Include first 5 offers in data
+            "offers": self._ofertas_no_payload(new_offers)
         }
         if monitoramento_id is not None:
             # B-018 (Fase 4): deep-link abre a lista do PROPRIO Monitoramento.
@@ -182,4 +216,62 @@ class NotificationService:
                 data["monitoramento_titulo"] = titulo_monitoramento
         
         self.send_notification(title, body, data)
+
+    # Web Push limita o payload a ~4 KB: `data.offers` leva so o necessario
+    _MAX_OFERTAS_PAYLOAD = 5
+    _MAX_TITULO_PAYLOAD = 120
+    _CAMPOS_PAYLOAD = ('anuncio_id', 'titulo', 'preco', 'preco_anterior')
+
+    @classmethod
+    def _ofertas_no_payload(cls, ofertas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Resumo enxuto das primeiras ofertas para `data.offers` do push.
+
+        O clique abre `data.url`; o payload nao precisa de link, site nem
+        localizacao, e o titulo e truncado para nao estourar o limite.
+        """
+        itens = []
+        for oferta in ofertas[:cls._MAX_OFERTAS_PAYLOAD]:
+            item = {c: oferta[c] for c in cls._CAMPOS_PAYLOAD if c in oferta}
+            titulo = item.get('titulo')
+            if isinstance(titulo, str) and len(titulo) > cls._MAX_TITULO_PAYLOAD:
+                item['titulo'] = titulo[:cls._MAX_TITULO_PAYLOAD - 1] + '…'
+            itens.append(item)
+        return itens
+
+    @staticmethod
+    def _formatar_reais(valor: Any) -> str:
+        """R$ no formato brasileiro (R$ 1.234,56); sem valor -> 'sem preço'."""
+        if not isinstance(valor, (int, float)) or isinstance(valor, bool):
+            return 'sem preço'
+        texto = f"{valor:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
+        return f"R$ {texto}"
+
+    def _enviar_quedas_preco(self, quedas: List[Dict[str, Any]],
+                             titulo_monitoramento: Optional[str] = None,
+                             monitoramento_id: Optional[int] = None):
+        """B-029: push proprio de queda de preco de um Monitoramento.
+
+        Copy "📉 N queda(s) de preço em '<titulo>'!" e ate 3 linhas
+        "• <titulo> - R$ antes → R$ depois". Deep-link: a lista do proprio
+        Monitoramento, onde o preco atual ja aparece.
+        """
+        count = len(quedas)
+        if titulo_monitoramento:
+            title = f"📉 {count} queda(s) de preço em '{titulo_monitoramento}'!"
+        else:
+            title = f"📉 {count} queda(s) de preço!"
+        linhas = [
+            f"• {q.get('titulo', 'N/A')} - {self._formatar_reais(q.get('preco_anterior'))}"
+            f" → {self._formatar_reais(q.get('preco'))}"
+            for q in quedas[:3]
+        ]
+        if count > 3:
+            linhas.append(f"... e mais {count - 3} queda(s)")
+        data = {"type": "price_drop", "count": count, "offers": self._ofertas_no_payload(quedas)}
+        if monitoramento_id is not None:
+            data["url"] = f"/?tab=monitoramentos&monitoramento={monitoramento_id}"
+            data["monitoramento_id"] = monitoramento_id
+            if titulo_monitoramento:
+                data["monitoramento_titulo"] = titulo_monitoramento
+        self.send_notification(title, "\n".join(linhas), data)
 

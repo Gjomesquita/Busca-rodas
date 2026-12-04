@@ -335,7 +335,7 @@ def test_banco_v4_existente_ganha_colunas_sem_ser_arquivado(tmp_path):
     n = conn.execute('SELECT COUNT(*) FROM oferta').fetchone()[0]
     conn.close()
     assert {'cidade', 'bairro'} <= colunas
-    assert versao == db.SCHEMA_VERSION == 4       # versao NAO sobe (evita arquivar)
+    assert versao == db.SCHEMA_VERSION            # migra no lugar (v4 nao e arquivado)
     assert n == 1                                  # dados preservados
     assert not os.path.exists(str(tmp_path / 'v4-v2.db'))
     db.init_db(caminho)                            # idempotente

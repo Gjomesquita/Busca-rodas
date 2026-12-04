@@ -179,7 +179,11 @@ def test_falha_de_uma_fonte_nao_bloqueia_outra(store):
 
     # execucao parcial: a oferta da fonte ok foi persistida
     assert store.listar_anuncios(monitoramento_id=m1)['total'] == 1
-    assert store.obter_monitoramento(m1)['ultima_execucao'] is not None
+    mon = store.obter_monitoramento(m1)
+    assert mon['ultima_execucao'] is not None
+    # ...e a fonte que falhou fica visivel (mais recente que a execucao ok)
+    assert 'parcial' in mon['ultima_falha'] and 'webmotors' in mon['ultima_falha']
+    assert mon['ultima_falha'].split(' ')[0] >= mon['ultima_execucao']
 
 
 def test_falha_total_registra_ultima_falha_sem_verificacao(store):

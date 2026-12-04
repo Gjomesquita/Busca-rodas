@@ -3,6 +3,8 @@ import ParametrosEditor, { PARAMETRO_VAZIO, limparParametros } from './Parametro
 import { FREQUENCIAS } from '../services/monitoramentosService';
 import SeletorMinhaCidade from './SeletorMinhaCidade';
 import useMunicipios from '../hooks/useMunicipios';
+import useAgenda from '../hooks/useAgenda';
+import { dicaAgenda, rotuloFrequencia } from '../utils/agenda';
 
 /**
  * Criar (B-016) / editar (B-017) um Monitoramento: título, pacote de
@@ -19,6 +21,7 @@ export default function MonitoramentoForm({ inicial, onSalvar, onCancelar }) {
     inicial?.referencia ? { nome: inicial.referencia.cidade, uf: inicial.referencia.uf } : null
   );
   const { municipios } = useMunicipios();
+  const agenda = useAgenda();
   const [linhas, setLinhas] = useState(
     inicial?.parametros?.length ? inicial.parametros : [{ ...PARAMETRO_VAZIO }]
   );
@@ -66,8 +69,13 @@ export default function MonitoramentoForm({ inicial, onSalvar, onCancelar }) {
           <label>
             Frequência
             <select value={frequencia} onChange={e => setFrequencia(e.target.value)}>
-              {FREQUENCIAS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+              {FREQUENCIAS.map(f => (
+                <option key={f.value} value={f.value}>{rotuloFrequencia(f, agenda)}</option>
+              ))}
             </select>
+            {frequencia !== 'diario' && dicaAgenda(agenda) && (
+              <small className="monitoramento-form-dica">{dicaAgenda(agenda)}</small>
+            )}
           </label>
           {frequencia === 'diario' && (
             <label>
