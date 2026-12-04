@@ -10,6 +10,13 @@ export const FREQUENCIAS = [
   { value: 'diario', label: 'Diário (hora escolhida)' },
 ];
 
+/** Janela diurna, jitter e disparos de cada preset (base dos rótulos de frequência). */
+export async function obterAgenda() {
+  const response = await fetch(`${API_BASE}/agenda`);
+  if (!response.ok) throw new Error(`Falha ao obter agenda (${response.status})`);
+  return await response.json();
+}
+
 export const ESTADOS = {
   ativo: 'Ativo',
   pausado: 'Pausado',

@@ -122,6 +122,38 @@ def _trigger_preset_na_janela(passo_min: int, janela: Tuple[int, int],
     return OrTrigger(triggers, jitter=jitter or None)
 
 
+def _hhmm(minutos: int) -> str:
+    return f'{minutos // 60:02d}:{minutos % 60:02d}'
+
+
+def agenda_info() -> Dict[str, Any]:
+    """Agenda vigente (janela, jitter e disparos diarios de cada preset).
+
+    Fonte unica para o front montar os rotulos de frequencia: editar
+    SCRAPER_JANELA_DIURNA / SCRAPER_JITTER_SEGUNDOS muda as frases sem tocar
+    em codigo. `horarios` e None quando a janela esta desligada (presets
+    seguem o relogio de parede, 24h).
+    """
+    janela = _janela_diurna()
+    presets = {
+        preset: {
+            'passo_minutos': passo,
+            'horarios': [_hhmm(t) for t in range(janela[0], janela[1], passo)]
+            if janela else None,
+        }
+        for preset, passo in _PASSO_PRESET_MIN.items()
+    }
+    return {
+        'janela': {
+            'ativa': janela is not None,
+            'inicio': _hhmm(janela[0]) if janela else None,
+            'fim': _hhmm(janela[1]) if janela else None,
+        },
+        'jitter_segundos': _jitter_segundos(),
+        'presets': presets,
+    }
+
+
 def _trigger_de_frequencia(frequencia: str, hora_diario: Optional[str] = None,
                            cron: Optional[str] = None,
                            timezone: str = TZ) -> CronTrigger:

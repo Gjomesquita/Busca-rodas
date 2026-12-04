@@ -225,3 +225,46 @@ def test_janela_off_comportamento_antigo(monkeypatch, sem_jitter):
 def test_janela_off_mantem_jitter(monkeypatch):
     monkeypatch.setenv('SCRAPER_JANELA_DIURNA', 'off')
     assert _trigger_de_frequencia('2h').jitter == 300
+
+
+# ------------------------------------------------------------------
+# agenda_info(): fonte dos rotulos de frequencia do front
+# ------------------------------------------------------------------
+
+def test_agenda_info_padrao():
+    info = sch.agenda_info()
+    assert info['janela'] == {'ativa': True, 'inicio': '07:00', 'fim': '23:00'}
+    assert info['jitter_segundos'] == 300
+    assert info['presets']['6h']['horarios'] == ['07:00', '13:00', '19:00']
+    assert info['presets']['12h']['horarios'] == ['07:00', '19:00']
+    assert info['presets']['2h']['horarios'][0] == '07:00'
+    assert info['presets']['2h']['horarios'][-1] == '21:00'
+    assert info['presets']['30m']['horarios'][-1] == '22:30'
+    assert info['presets']['1h']['passo_minutos'] == 60
+
+
+def test_agenda_info_acompanha_a_configuracao(monkeypatch):
+    monkeypatch.setenv('SCRAPER_JANELA_DIURNA', '08:30-20:00')
+    monkeypatch.setenv('SCRAPER_JITTER_SEGUNDOS', '120')
+    info = sch.agenda_info()
+    assert info['janela'] == {'ativa': True, 'inicio': '08:30', 'fim': '20:00'}
+    assert info['jitter_segundos'] == 120
+    assert info['presets']['6h']['horarios'] == ['08:30', '14:30']
+    assert info['presets']['30m']['horarios'][-1] == '19:30'
+
+
+def test_agenda_info_janela_desligada(monkeypatch):
+    monkeypatch.setenv('SCRAPER_JANELA_DIURNA', 'off')
+    info = sch.agenda_info()
+    assert info['janela'] == {'ativa': False, 'inicio': None, 'fim': None}
+    assert all(p['horarios'] is None for p in info['presets'].values())
+
+
+def test_endpoint_agenda_expoe_agenda_info():
+    import tempfile
+    os.environ.setdefault('SQLITE_PATH', os.path.join(tempfile.mkdtemp(), 'x.db'))
+    from fastapi.testclient import TestClient
+    import api
+    r = TestClient(api.app).get('/agenda')
+    assert r.status_code == 200
+    assert r.json() == sch.agenda_info()
