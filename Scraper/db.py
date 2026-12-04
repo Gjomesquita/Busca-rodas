@@ -17,8 +17,15 @@ mesma mudanca entra como v4):
 Migracao para DBs antigas (Q10 — historico zerado): o banco pre-v4 e
 ARQUIVADO como uma copia unica `*-v2.db` fora do ar e o banco novo nasce
 vazio, ja com o Monitoramento padrao semeado a partir de parameters.json.
-Por isso nao existe ALTER TABLE aqui: DBs migradas nunca recebem o novo
-schema — elas sao substituidas.
+
+Da v4 em diante o banco migra NO LUGAR (docs/DESENHO_DEDUP_OFERTA.md,
+secao 10): a fronteira do arquivamento e fixa (_VERSAO_MONITORAMENTOS) e
+cada migracao carimba a propria versao (sqlite_util.carimbar_versao), de modo que
+subir SCHEMA_VERSION nunca zera um banco com dados.
+
+A migracao v4 -> v5 (presenca + estado da oferta) vive em migracao_v5.py e os
+helpers de versao/backup em sqlite_util.py; este modulo cuida de conexao, schema
+e migracoes simples.
 """
 
 import json
@@ -26,6 +33,9 @@ import os
 import sqlite3
 import threading
 from datetime import datetime
+
+import migracao_v5  # modulo local: migracao v4 -> v5 (presenca + estado da oferta)
+import sqlite_util  # modulo local: helpers de versao e backup do schema
 
 _DEFAULT_PATH = os.path.join(os.path.dirname(__file__), 'data', 'ofertas.db')
 _PARAMETERS_PATH = os.path.join(os.path.dirname(__file__), 'config', 'parameters.json')
@@ -117,9 +127,51 @@ CREATE INDEX IF NOT EXISTS idx_oferta_capturada   ON oferta(capturada_em DESC);
 CREATE INDEX IF NOT EXISTS idx_anuncio_favorito   ON anuncio(favorito, ultimo_visto DESC);
 CREATE INDEX IF NOT EXISTS idx_verificacao_monitoramento ON verificacao(monitoramento_id);
 CREATE INDEX IF NOT EXISTS idx_marca_anuncio_anuncio ON marca_anuncio(anuncio_id);
+
+-- v5 (docs/DESENHO_DEDUP_OFERTA.md, secao 4) -------------------------
+-- Presenca: o anuncio ja apareceu nas verificacoes DESTE Monitoramento
+-- (projecao da lista, novidade por Monitoramento, contagem do painel).
+CREATE TABLE IF NOT EXISTS anuncio_monitoramento (
+    monitoramento_id INTEGER NOT NULL REFERENCES monitoramento(id) ON DELETE CASCADE,
+    anuncio_id       INTEGER NOT NULL REFERENCES anuncio(id)       ON DELETE CASCADE,
+    primeira_vez     TEXT NOT NULL,   -- 1a verificacao deste Monitoramento que viu o anuncio
+    ultima_vez       TEXT NOT NULL,   -- ultima verificacao deste Monitoramento que viu o anuncio
+    ultimo_preco     REAL,            -- ultimo preco nao nulo visto POR ESTE Monitoramento
+    PRIMARY KEY (monitoramento_id, anuncio_id)
+);
+CREATE INDEX IF NOT EXISTS idx_presenca_anuncio ON anuncio_monitoramento(anuncio_id);
+
+-- Estado da oferta: global por anuncio, uma linha por periodo em que
+-- preco/localizacao/UF/detalhes/data do leilao ficaram iguais. Sem FK
+-- para verificacao: deletar um Monitoramento nao toca em estados (D5).
+CREATE TABLE IF NOT EXISTS oferta_estado (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    anuncio_id     INTEGER NOT NULL REFERENCES anuncio(id) ON DELETE CASCADE,
+    preco          REAL,
+    localizacao    TEXT,
+    uf             TEXT,
+    detalhes       TEXT,              -- JSON canonico (estado_oferta.normalizar_detalhes)
+    data_leilao    TEXT,
+    cidade         TEXT,              -- fora da chave de estado
+    bairro         TEXT,              -- fora da chave de estado
+    vigente_desde  TEXT NOT NULL,     -- 1a verificacao que viu este estado
+    visto_ate      TEXT NOT NULL,     -- ultima verificacao que viu este estado
+    substituido_em TEXT               -- NULL = corrente; senao, quando o proximo comecou
+);
+-- No maximo UM estado corrente por anuncio (garantia no schema)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_oferta_estado_corrente
+    ON oferta_estado(anuncio_id) WHERE substituido_em IS NULL;
+CREATE INDEX IF NOT EXISTS idx_oferta_estado_anuncio
+    ON oferta_estado(anuncio_id, vigente_desde DESC);
 """
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+
+# Fronteira do arquivamento (Q10): so bancos ANTERIORES aos Monitoramentos
+# sao arquivados e recriados. Da v4 em diante o banco migra no lugar —
+# subir SCHEMA_VERSION nunca pode zerar dados (docs/DESENHO_DEDUP_OFERTA.md,
+# secao 10, achado A2).
+_VERSAO_MONITORAMENTOS = 4
 
 
 def get_db_path():
@@ -157,7 +209,9 @@ def init_db(db_path=None, seed_config_path=None):
         _arquivar_db_legada(path)
         banco_novo = True
     else:
-        banco_novo = not _tabela_existe(path, 'verificacao')
+        banco_novo = not sqlite_util.tabela_existe(path, 'verificacao')
+        if migracao_v5.precisa_backup_pre_v5(path):
+            migracao_v5.backup_pre_v5(path)
 
     conn = connect(path)
     try:
@@ -182,32 +236,7 @@ def init_db(db_path=None, seed_config_path=None):
         if banco_novo:
             _semear_monitoramento_padrao(conn, seed_config_path)
         conn.commit()
-    finally:
-        conn.close()
-
-
-def _tabela_existe(path, nome):
-    conn = sqlite3.connect(path)
-    try:
-        row = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (nome,)
-        ).fetchone()
-        return row is not None
-    finally:
-        conn.close()
-
-
-def _versao_schema(path):
-    """Versao registrada no schema_info (1 se a tabela ainda nao existe)."""
-    conn = sqlite3.connect(path)
-    try:
-        tem_tabela = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_info'"
-        ).fetchone() is not None
-        if not tem_tabela:
-            return 1
-        row = conn.execute('SELECT MAX(version) AS v FROM schema_info').fetchone()
-        return row[0] if row and row[0] is not None else 1
+        migracao_v5.migrar_v5(conn)
     finally:
         conn.close()
 
@@ -216,12 +245,14 @@ def _e_db_legada(path):
     """DB pre-v4 = tem verificacao (dados) e schema_info anterior a v4.
 
     Arquivo inexistente ou vazio nao e legado — e nascimento de banco novo.
+    Compara com _VERSAO_MONITORAMENTOS (fixa), NUNCA com SCHEMA_VERSION:
+    um banco v4 diante do codigo v5 migra no lugar, nao e arquivado.
     """
     if not os.path.exists(path):
         return False
-    if not _tabela_existe(path, 'verificacao'):
+    if not sqlite_util.tabela_existe(path, 'verificacao'):
         return False
-    return _versao_schema(path) < SCHEMA_VERSION
+    return sqlite_util.versao_schema(path) < _VERSAO_MONITORAMENTOS
 
 
 def _caminho_arquivo(path):
@@ -246,14 +277,7 @@ def _arquivar_db_legada(path):
         raiz, ext = os.path.splitext(arquivo)
         arquivo = f"{raiz}-{n}{ext}"
 
-    src = sqlite3.connect(path)
-    try:
-        # Parametro vinculado em VACUUM INTO nao e portavel; o caminho vem
-        # do proprio processo (env/argumento), nao de input externo.
-        seguro = arquivo.replace('\\', '/')
-        src.execute(f"VACUUM INTO '{seguro}'")
-    finally:
-        src.close()
+    sqlite_util.vacuum_into(path, arquivo)
 
     for sufixo in ('', '-wal', '-shm'):
         try:
@@ -321,10 +345,7 @@ def _migrar_v2(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS idx_anuncio_excluido ON anuncio(excluido, ultimo_visto DESC)'
     )
-    conn.execute(
-        'UPDATE schema_info SET version = ? WHERE version < ?',
-        (SCHEMA_VERSION, SCHEMA_VERSION)
-    )
+    sqlite_util.carimbar_versao(conn, 2)
 
 
 def _migrar_v3(conn):
@@ -337,10 +358,7 @@ def _migrar_v3(conn):
         'CREATE INDEX IF NOT EXISTS idx_oferta_anuncio_capturada'
         ' ON oferta(anuncio_id, capturada_em DESC, id DESC)'
     )
-    conn.execute(
-        'UPDATE schema_info SET version = ? WHERE version < ?',
-        (SCHEMA_VERSION, SCHEMA_VERSION)
-    )
+    sqlite_util.carimbar_versao(conn, 3)
 
 
 def _migrar_v4(conn):
@@ -353,19 +371,15 @@ def _migrar_v4(conn):
     conn.execute(
         'CREATE INDEX IF NOT EXISTS idx_verificacao_monitoramento ON verificacao(monitoramento_id)'
     )
-    conn.execute(
-        'UPDATE schema_info SET version = ? WHERE version < ?',
-        (SCHEMA_VERSION, SCHEMA_VERSION)
-    )
+    sqlite_util.carimbar_versao(conn, 4)
 
 
 def _migrar_colunas_localizacao(conn):
     """Colunas cidade/bairro em oferta (localizacao estruturada da coleta).
 
-    Aditiva e idempotente, SEM mudar a versao do schema: hoje subir
-    SCHEMA_VERSION faria _e_db_legada arquivar bancos v4 e recria-los
-    vazios. Bancos novos ja nascem com as colunas pela _SCHEMA; bancos v4
-    existentes ganham via ALTER no boot.
+    Aditiva e idempotente, sem versao propria: roda em todo boot e so age
+    quando a coluna falta. Bancos novos ja nascem com as colunas pela
+    _SCHEMA; bancos v4 existentes ganham via ALTER.
     """
     colunas = {r['name'] for r in conn.execute('PRAGMA table_info(oferta)').fetchall()}
     if 'cidade' not in colunas:
