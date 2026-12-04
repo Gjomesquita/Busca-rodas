@@ -1,12 +1,22 @@
 from bs4 import BeautifulSoup
 from curl_cffi import requests
 import os
+import re
 import asyncio
 import random
 from .pattern_manager import PatternManager
 from typing import Dict, List, Any
 from .info_extract_helper import InfoExtractHelper
 from localizacao import enriquecer_localizacao
+
+
+class FonteBloqueadaError(RuntimeError):
+    """O site devolveu pagina de verificacao/anti-bot no lugar da listagem.
+
+    Levantada (e NAO engolida em `_search_model`) para que o chamador
+    trate como falha da Fonte — antes o desafio do ML chegava com HTTP 200
+    e virava "0 ofertas", indistinguivel de "nada novo".
+    """
 
 
 class AdaptiveScraper:
@@ -29,12 +39,28 @@ class AdaptiveScraper:
         return all_offers
 
     async def _search_model(self, params: str, site_name: str, pattern: Dict[str, Any]) -> List[Dict[str, Any]]:
-        url = self.pattern_manager.build_search_url(site_name, params)
-        if not url:
+        urls = self.pattern_manager.build_search_urls(site_name, params)
+        if not urls:
             return []
 
-        print(f"Buscando modelo: {params['modelo']} na url: {url}")
+        results: List[Dict[str, Any]] = []
+        links_vistos = set()
+        for indice, url in enumerate(urls):
+            print(f"Buscando modelo: {params['modelo']} na url: {url}")
+            for info in await self._fetch_url(url, site_name, pattern, params, indice):
+                link = info.get('link')
+                if link and link != '#':
+                    if link in links_vistos:
+                        continue
+                    links_vistos.add(link)
+                results.append(info)
 
+        results = self._filter_price_range(results, params)
+        print(f"🎯 Ofertas encontradas: {len(results)}\n")
+        return results
+
+    async def _fetch_url(self, url: str, site_name: str, pattern: Dict[str, Any],
+                         params: Dict[str, Any], indice: int) -> List[Dict[str, Any]]:
         try:
             await asyncio.sleep(random.uniform(2, 5))  # delay
 
@@ -43,19 +69,44 @@ class AdaptiveScraper:
             if response.status_code == 200:
                 html = response.text
 
-                self._save_debug_html(site_name, html)
+                self._save_debug_html(site_name, html, params.get('modelo'), indice)
 
                 results = self._organize_results(html, pattern, site_name, params['modelo'])
-                results = self._filter_price_range(results, params)
-                print(f"🎯 Ofertas encontradas: {len(results)}\n")
+                self._checar_bloqueio(site_name, pattern, getattr(response, 'url', url) or url,
+                                      html, len(results))
                 return results
             else:
                 print(f"Erro HTTP {response.status_code} para {site_name}")
                 return []
 
+        except FonteBloqueadaError:
+            raise
         except Exception as e:
             print(f"Erro ao acessar {site_name}: {str(e)}")
             return []
+
+    @staticmethod
+    def _checar_bloqueio(site_name: str, pattern: Dict[str, Any], final_url: str,
+                         html: str, n_resultados: int) -> None:
+        """Levanta FonteBloqueadaError se a resposta e pagina de desafio.
+
+        `block_markers.url`: trecho na URL final (redirect p/ verificacao).
+        `block_markers.body_when_empty`: trecho no HTML, so conta quando a
+        pagina nao trouxe nenhum card (listagem real pode citar 'captcha').
+        """
+        markers = pattern.get("block_markers") or {}
+        url_lower = (final_url or "").lower()
+        for marker in markers.get("url", []):
+            if marker.lower() in url_lower:
+                raise FonteBloqueadaError(
+                    f"{site_name} bloqueou o acesso (redirect para '{marker}')")
+        if n_resultados == 0:
+            html_lower = (html or "").lower()
+            for marker in markers.get("body_when_empty", []):
+                if marker.lower() in html_lower:
+                    raise FonteBloqueadaError(
+                        f"{site_name} devolveu pagina de verificacao ('{marker}') "
+                        f"no lugar da listagem")
 
     def _filter_price_range(self, results: List[Dict[str, Any]], params: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Recorta ofertas fora da faixa de preco do bloco de busca.
@@ -108,7 +159,14 @@ class AdaptiveScraper:
         enriquecer_localizacao(results, html, pattern.get("location_format"))
         return results
 
-    def _save_debug_html(self, site_name: str, html: str):
+    def _save_debug_html(self, site_name: str, html: str, modelo: Any = None, indice: int = 0):
+        """Um arquivo por site+modelo(+variante): antes cada modelo
+        sobrescrevia o anterior e so sobrava o ultimo."""
         os.makedirs('debug', exist_ok=True)
-        with open(f'debug/{site_name}_debug.html', 'w', encoding='utf-8') as f:
+        nome = site_name
+        if modelo:
+            nome += '_' + re.sub(r'[^\w-]+', '-', str(modelo).strip().lower())
+        if indice:
+            nome += f'_{indice}'
+        with open(f'debug/{nome}_debug.html', 'w', encoding='utf-8') as f:
             f.write(html)
