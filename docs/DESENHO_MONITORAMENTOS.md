@@ -187,6 +187,13 @@ Janela desligada = comportamento anterior (24h, alinhado ao relógio de parede).
 O jitter independe da janela. Janelas que cruzam a meia-noite não são suportadas
 (início >= fim desliga a janela).
 
+**Rótulos do front dinâmicos.** `GET /agenda` devolve a janela, o jitter e os
+disparos diários de cada preset (`scheduler.agenda_info()`); o front monta as frases
+a partir disso (`web-interface/src/utils/agenda.js`, hook `useAgenda`) — ex.: "A cada 30
+minutos, das 07:00 às 22:30", "A cada 6 horas, às 07:00, 13:00 e 19:00". Nenhum horário
+fica fixo no código: mudar `SCRAPER_JANELA_DIURNA` (e reiniciar a API) atualiza as frases.
+Janela desligada → rótulos base, sem horários. Testes: `npm run test:agenda`.
+
 ## 8. Riscos
 
 - **Superfície grande**: estende_offer_store/API/JSX já consolidados — mitigação: fases
