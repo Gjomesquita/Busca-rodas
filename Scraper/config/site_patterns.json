@@ -31,6 +31,8 @@
       "label": "Mercado Livre",
       "session": "ml",
       "renew_hint": "No PC, na pasta Scraper: python ml_sessao.py login",
+      "renew_url": "mlsessao://login",
+      "renew_install_hint": "Primeira vez? No PC, rode Scraper/instalar-protocolo-ml.bat uma vez. O Chrome vai perguntar se pode abrir o link: marque \"sempre permitir\".",
       "embedded_json": "polycard",
       "block_hint": "sessao do ML ausente ou expirada: rode `python ml_sessao.py login` no PC",
       "block_markers": {

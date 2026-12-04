@@ -173,6 +173,17 @@ detecção é reativa — quando o ML devolve o desafio:
 
 Estados: `ativa`, `ausente` (nunca configurada), `expirada`, `renovada` (aguarda validar).
 
+**Botão "Renovar sessão" (um clique no app).** O navegador não executa programas locais e o
+backend roda no Docker, então o clique passa pelo Windows: o botão é um link `mlsessao://login`, e
+um protocolo registrado na conta do usuário chama `Scraper/ml_sessao_handler.py`, que abre o login
+no Chrome e salva a sessão. Instalação, uma vez por PC (só `HKEY_CURRENT_USER`, sem administrador):
+`Scraper/instalar-protocolo-ml.bat` (`--remover` desfaz). Na primeira vez o Chrome pergunta se pode
+abrir o link — marque "sempre permitir". Se a pasta do projeto mudar de lugar, rode o instalador de
+novo. Segurança: qualquer página pode disparar um link `mlsessao://`, por isso o handler aceita só a
+ação exata `login`, ignora o resto da URL e usa uma trava para não abrir várias janelas; o pior que
+um link de terceiros consegue é abrir a tela de login do ML. Log em `data/ml_sessao_handler.log`.
+O botão só funciona no PC onde o protocolo foi instalado (no celular, sem efeito).
+
 Recomendação: aplicar **A** agora, testar a **API oficial** com um app registrado e, se não houver
 busca disponível, **desativar o ML com aviso** em vez de manter uma fonte que sempre devolve zero.
 Não recomendo tentar contornar o reCAPTCHA.

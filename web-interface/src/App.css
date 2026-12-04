@@ -561,3 +561,9 @@
   border-radius: 4px;
   font-size: 0.85rem;
 }
+.aviso-fonte-acoes { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.aviso-fonte-acoes a.btn { text-decoration: none; }
+.aviso-fonte-dica { font-size: 0.85rem; margin-top: 4px; }
+.aviso-fonte-alternativa { font-size: 0.85rem; max-width: 520px; }
+.aviso-fonte-alternativa summary { cursor: pointer; text-align: right; }
+.aviso-fonte-alternativa p { margin: 6px 0; }

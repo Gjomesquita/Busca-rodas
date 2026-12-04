@@ -145,4 +145,7 @@ def situacao_fonte(fonte: str, pattern: Dict[str, Any], sessao: Dict[str, Any],
         'sessao_salva_em_ts': salva_ts,
         'sessao_idade_dias': (round((agora - salva_ts) / 86400, 1) if salva_ts else None),
         'como_renovar': pattern.get('renew_hint'),
+        # botao "Renovar sessao": protocolo registrado no PC (instalar_protocolo_ml.py)
+        'renovar_url': pattern.get('renew_url'),
+        'renovar_ajuda': pattern.get('renew_install_hint'),
     }

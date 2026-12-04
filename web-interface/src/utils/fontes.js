@@ -16,6 +16,12 @@ export const fontesPausadas = (fontes) => (fontes || []).filter((f) => f.pausada
  */
 export function mensagemAviso(fonte, formatarData = dataHora) {
   const nome = fonte.rotulo || fonte.fonte;
+  // Ação de renovar: botão (protocolo registrado no PC) + comando manual de reserva
+  const renovar = {
+    comando: fonte.como_renovar || null,
+    acaoUrl: fonte.renovar_url || null,
+    ajuda: fonte.renovar_ajuda || null,
+  };
   if (fonte.estado === 'expirada') {
     const desde = formatarData(fonte.bloqueada_desde_ts);
     return {
@@ -23,7 +29,7 @@ export function mensagemAviso(fonte, formatarData = dataHora) {
       titulo: `Sessão do ${nome} expirada`,
       texto: `As buscas no ${nome} estão pausadas${desde ? ` desde ${desde}` : ''}. `
         + 'Entre na conta de novo para retomá-las.',
-      comando: fonte.como_renovar || null,
+      ...renovar,
     };
   }
   if (fonte.estado === 'ausente') {
@@ -31,7 +37,7 @@ export function mensagemAviso(fonte, formatarData = dataHora) {
       nivel: 'erro',
       titulo: `Sessão do ${nome} não configurada`,
       texto: `As buscas no ${nome} ficam pausadas até você entrar na conta.`,
-      comando: fonte.como_renovar || null,
+      ...renovar,
     };
   }
   if (fonte.estado === 'renovada') {
@@ -40,6 +46,8 @@ export function mensagemAviso(fonte, formatarData = dataHora) {
       titulo: `Sessão do ${nome} renovada`,
       texto: 'A próxima coleta confirma se a nova sessão foi aceita.',
       comando: null,
+      acaoUrl: null,
+      ajuda: null,
     };
   }
   return null;

@@ -52,3 +52,17 @@ test('título da aba ganha o alerta só quando há ação pendente', () => {
   assert.equal(tituloDaAba('Busca de Veículos', []), 'Busca de Veículos');
   assert.equal(tituloDaAba('Busca de Veículos', undefined), 'Busca de Veículos');
 });
+
+test('botão de renovar: URL do protocolo e ajuda de primeira vez quando pausada', () => {
+  const comBotao = (extra) => ml({ renovar_url: 'mlsessao://login', renovar_ajuda: 'rode o .bat', ...extra });
+  for (const estado of ['expirada', 'ausente']) {
+    const m = mensagemAviso(comBotao({ estado, pausada: true }));
+    assert.equal(m.acaoUrl, 'mlsessao://login');
+    assert.equal(m.ajuda, 'rode o .bat');
+    assert.match(m.comando, /ml_sessao\.py login/);
+  }
+  const renovada = mensagemAviso(comBotao({ estado: 'renovada' }));
+  assert.equal(renovada.acaoUrl, null);                 // nada a fazer: só aguarda a validação
+  const semProtocolo = mensagemAviso(ml({ estado: 'expirada' }));
+  assert.equal(semProtocolo.acaoUrl, null);             // backend sem renew_url: só o comando
+});
